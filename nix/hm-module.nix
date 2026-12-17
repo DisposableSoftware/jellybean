@@ -22,7 +22,6 @@ in
       default = { };
       example = {
         window.width = 1000;
-        view.greeting = "Hi";
       };
       description = "Written to $XDG_CONFIG_HOME/jellybean/config.ini.";
     };

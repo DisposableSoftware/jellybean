@@ -140,16 +140,11 @@ pub fn controller() -> gtk::ShortcutController {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// One test: GTK may only be initialised on one thread, and needs a display.
-    #[test]
-    fn accelerators() {
-        if gtk::init().is_err() {
-            eprintln!("skipping: no display");
-            return;
-        }
+    /// Run by `ui_tests::gtk`, which initialises GTK.
+    pub(crate) fn accelerators() {
         for (name, _, _, accels) in BINDINGS {
             for a in *accels {
                 assert!(trigger(a).is_some(), "{name}: {a}");

@@ -5,7 +5,7 @@ use gtk::{gio, glib, prelude::*};
 pub fn open(app: &gtk::Application) {
     let cfg = config::get();
     let label = gtk::Label::builder()
-        .label(&cfg.greeting)
+        .label("Jellybean")
         .css_classes(["title-1"])
         .hexpand(true)
         .vexpand(true)
@@ -147,16 +147,11 @@ fn confirm_quit(window: &gtk::ApplicationWindow) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// One test: GTK may only be initialised on one thread, and needs a display.
-    #[test]
-    fn focus_moves_with_the_navigation_actions() {
-        if gtk::init().is_err() {
-            eprintln!("skipping: no display");
-            return;
-        }
+    /// Opens a window: run by `ui_tests::gtk` only under scripts/manual/unit.sh.
+    pub(crate) fn focus_moves_with_the_navigation_actions() {
         let window = gtk::ApplicationWindow::new(&gtk::Application::new(
             None::<&str>,
             gio::ApplicationFlags::NON_UNIQUE,
@@ -170,6 +165,11 @@ mod tests {
         }
         window.set_child(Some(&grid));
         add_input_actions(&window);
+        window.present();
+        let ctx = glib::MainContext::default();
+        while !window.is_mapped() || buttons.iter().any(|b| b.width() == 0) {
+            ctx.iteration(true);
+        }
         buttons[0].grab_focus();
         let focused =
             |i: usize| GtkWindowExt::focus(&window).as_ref() == Some(buttons[i].upcast_ref());

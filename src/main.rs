@@ -3,6 +3,8 @@ mod config;
 mod keys;
 #[cfg(test)]
 mod spec_tests;
+#[cfg(test)]
+mod ui_tests;
 mod window;
 
 use gtk::{gio, glib, prelude::*};

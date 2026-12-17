@@ -49,6 +49,7 @@ src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CON
 src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, hint labels   KEY, WIN-6
 src/window.rs      the main window, hint bar, navigation actions             WIN, KEY-6
 src/spec_tests.rs  spec ↔ code conformance tests
+src/ui_tests.rs    the one test that initialises GTK (keys, window); window tests run only from scripts/manual/unit.sh
 scripts/manual/    UI checks (lib.sh helpers; headless.sh runs one in a headless sway)
 scripts/release-check.sh  recommended version bump since the last v* tag (spec delta)
 scripts/release.sh  bump, commit "Jellybean X.Y.Z", tag, draft notes (no push)
@@ -71,6 +72,7 @@ spec/              the specification
 - To match another app's behaviour, read its source (`nix build nixpkgs#<app>.src`) rather than guessing.
 - Comments only when the reason is not obvious.
 - Unit tests that use GTK must call `gtk::init()` and skip if it fails, because the `nix build` sandbox has no display. GTK may only be initialised on one thread, so keep GTK checks in one test.
+- A test that opens a window goes in `ui_tests::gtk` and runs through `scripts/manual/headless.sh scripts/manual/unit.sh`, never on the user's desktop. `cargo test` outside a display skips GTK tests silently, so a green plain run proves nothing about them.
 - Commits: `spec: <summary>` for spec changes, a `Spec: ID, ID` trailer on code commits, `BREAKING` in the body for incompatible changes (`scripts/release-check.sh` reads all three). No Claude-Session links in commit messages.
 
 ## Releasing
