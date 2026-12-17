@@ -13,6 +13,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [configuration.md](configuration.md) | `CONF` | `config.ini` and `keybindings.ini` |
 | [integration.md](integration.md) | `INT` | XDG/freedesktop, desktop entry, Nix, command line, man page |
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
+| [packaging.md](packaging.md) | `PKG` | AppImage, release assets, SteamOS installer, Steam artwork and layout |
 | [roadmap.md](roadmap.md) | — | The order of planned work, which `/implement` follows |
 
 Add a file with a new prefix when a feature area doesn't fit these, and list it here.
