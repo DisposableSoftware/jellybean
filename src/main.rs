@@ -7,6 +7,8 @@ mod config;
 mod discovery;
 mod jellyfin;
 mod keys;
+#[cfg(test)]
+mod layout_tests;
 mod screens;
 #[cfg(test)]
 mod spec_tests;
