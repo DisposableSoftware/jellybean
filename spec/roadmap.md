@@ -10,7 +10,7 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 6. `LOOK-8`: selection contrast test.
 7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
-9. Packaging for the Steam Machine, in this order: `PKG-3`, `PKG-1`, `PKG-5`, `PKG-2`, `PKG-4`, `PKG-6` (the AppImage); `PKG-12` (artwork and icon); `PKG-7` (release assets); `PKG-8`, `PKG-9`, `PKG-10`, `PKG-14`, `PKG-11` (the installer); `PKG-13` with `KEY-10` (the Steam Input layout). Browsing and playback (the rest of `PROD-6`) follow in their own `/feature` runs.
+9. Packaging for the Steam Machine, in this order: (done: `PKG-3`, `PKG-4`, `PKG-5`, `PKG-6`; `PKG-1` and `PKG-2` wait for hardware, see the backlog) `PKG-12` (artwork and icon); `PKG-7` (release assets); `PKG-8`, `PKG-9`, `PKG-10`, `PKG-14`, `PKG-11` (the installer); `PKG-13` with `KEY-10` (the Steam Input layout). Browsing and playback (the rest of `PROD-6`) follow in their own `/feature` runs.
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 
@@ -25,4 +25,5 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `ACCT-10`: Quick Connect against a real Jellyfin server (also the code-expiry status).
 - `ACCT-18`: the Steam+X keyboard chord in Game Mode on a Deck.
 - `INT-44`: a successful https session.
+- `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
 

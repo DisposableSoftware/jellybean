@@ -1,0 +1,86 @@
+{
+  lib,
+  runCommand,
+  writeShellScript,
+  desktop-file-utils,
+  appstream,
+  mesa,
+  libglvnd,
+  pkgsStatic,
+  nix-appimage-src,
+  gtk4,
+  jellybeanFull,
+  mkAppImage,
+}:
+let
+  # GTK's own media backend pulls GStreamer, Python, FFmpeg and more (about 300 MB) for
+  # a feature Jellybean does not use: playback goes through libmpv.
+  gtk4-lean = gtk4.overrideAttrs (old: {
+    buildInputs = lib.filter (p: !(lib.hasPrefix "gst" (p.pname or ""))) old.buildInputs;
+    propagatedBuildInputs = lib.filter (p: !(lib.hasPrefix "gst" (p.pname or ""))) (
+      old.propagatedBuildInputs or [ ]
+    );
+    mesonFlags = (old.mesonFlags or [ ]) ++ [ "-Dmedia-gstreamer=disabled" ];
+  });
+  jellybean = jellybeanFull.override { gtk4 = gtk4-lean; };
+  version = jellybean.version;
+  id = "io.github.DisposableSoftware.Jellybean";
+
+  # PKG-3: the build fails when the desktop entry or the metainfo does not validate.
+  validated =
+    runCommand "jellybean-validated"
+      {
+        nativeBuildInputs = [
+          desktop-file-utils
+          appstream
+        ];
+      }
+      ''
+        desktop-file-validate ${jellybean}/share/applications/${id}.desktop
+        appstreamcli validate --no-net ${jellybean}/share/metainfo/${id}.metainfo.xml
+        touch $out
+      '';
+
+  # PKG-4: the stock AppRun says only "cannot unshare" when user namespaces are off. The
+  # same program, built from the same source, with a message that says what to do.
+  apprun = pkgsStatic.runCommandCC "AppRun" { } ''
+    mkdir -p $out/mountroot
+    sed 's|"cannot unshare"|"cannot create a user namespace (turn on unprivileged user namespaces: kernel.unprivileged_userns_clone=1 and user.max_user_namespaces above 0)"|' \
+      ${nix-appimage-src}/appruns/userns-chroot/main.c > main.c
+    grep -q "cannot create a user namespace" main.c
+    $CC main.c -o $out/AppRun
+  '';
+
+  # PKG-2: Mesa comes from the image, never from the host. The Nix OpenGL stack cannot
+  # use the host's drivers, so every path Mesa and libglvnd search points into the store.
+  launcher = writeShellScript "jellybean-appimage" ''
+    export LIBGL_DRIVERS_PATH=${mesa}/lib/dri
+    export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
+    export GBM_BACKENDS_PATH=${mesa}/lib/gbm
+    export VK_DRIVER_FILES=${mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json:${mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
+    export LD_LIBRARY_PATH=${mesa}/lib:${libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+    exec ${jellybean}/bin/jellybean "$@"
+  '';
+in
+(mkAppImage {
+  program = "${launcher}";
+  name = "Jellybean-${version}-x86_64.AppImage";
+  inherit apprun;
+  squashfsArgs = [
+    "-comp"
+    "zstd"
+    "-Xcompression-level"
+    "19"
+    "-b"
+    "1M"
+  ];
+}).overrideAttrs
+  (old: {
+    passthru = (old.passthru or { }) // {
+      inherit validated;
+    };
+    buildCommand = ''
+      test -e ${validated}
+      ${old.buildCommand}
+    '';
+  })

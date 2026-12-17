@@ -63,6 +63,8 @@ scripts/release.sh  bump, commit "Jellybean X.Y.Z", tag, draft notes (no push)
 data/              desktop entry, metainfo, icon, config.example.ini +
                    keybindings.example.ini (first-run files)                 CONF-2
                    jellybean.1 (man page, checked by spec_tests)                  INT-32
+nix/appimage.nix     the AppImage: closure + Mesa + patched AppRun (PKG-1 to PKG-6)
+scripts/build-appimage.sh  nix build .#appimage into dist/
 nix/               package.nix, nixos-module.nix, hm-module.nix              INT-2x
 spec/              the specification
 ```

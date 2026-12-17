@@ -3,8 +3,18 @@
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
+  # PKG-3: bundles the package and its closure into an AppImage.
+  inputs.nix-appimage = {
+    url = "github:ralismark/nix-appimage";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      nix-appimage,
+    }:
     let
       systems = [
         "x86_64-linux"
@@ -13,9 +23,15 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forAll (pkgs: {
+      packages = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
         default = pkgs.callPackage ./nix/package.nix { };
-      });
+      })) {
+        x86_64-linux.appimage = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
+          jellybeanFull = self.packages.x86_64-linux.default;
+          mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
+          nix-appimage-src = nix-appimage;
+        };
+      };
 
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
