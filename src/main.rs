@@ -1,5 +1,7 @@
 mod accounts;
 mod address;
+#[cfg(test)]
+mod art_tests;
 mod cli;
 mod config;
 mod discovery;
