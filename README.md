@@ -40,6 +40,7 @@ and select Jellybean. It maps the D-pad, A, B, X, Y, Start, the bumpers and the 
 the keys the app listens for. Steam keeps that choice itself, so the installer cannot make it
 for you.
 
+- Once installed, Jellybean updates itself: the server list shows `Update to X.Y.Z` when a newer release exists (checked at start, at most hourly; `[updates] check = false` turns it off). Running the command again also updates.
 - Run the command again to update. `--version X.Y.Z` picks a version, `--dry-run` says what
   would change, `--no-steam-restart` stops with instructions instead of closing Steam, and
   `-s -- --uninstall` after `bash` removes what it added.

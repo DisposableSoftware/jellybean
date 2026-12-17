@@ -18,6 +18,7 @@ fn gtk() {
     assert!(!crate::screens::steam_keyboard_hint(false, true));
     if windows {
         crate::window::tests::focus_moves_with_the_navigation_actions();
+        crate::screens::tests::up_reaches_the_update_row();
     } else {
         eprintln!("skipping the window tests: run scripts/manual/unit.sh");
     }

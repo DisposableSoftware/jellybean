@@ -11,7 +11,6 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
 9. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
-10. Self-update (`UPD-1` to `UPD-9`, `CONF-8`): the config key, the release check, the download and its checks, the swap and the installer record, then the screens and the restart.
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 
@@ -29,4 +28,6 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
 - `PKG-7`, `PKG-11`: cut the first release and check that the assets attach and `releases/latest/download/install-steamos.sh` answers.
 - `PKG-8`, `PKG-13`, `PKG-14`, `KEY-10`: run the installer on a Deck against a real Steam (the shortcut and art show, Steam closes and restarts, the layout is listed and each button reaches its key).
+- `UPD-7`: add a step to `scripts/manual/steam-install.sh`: a rerun of the installer after the app swapped its own AppImage is `already installed`.
+- `UPD-8`: restart through Steam on a Steam Machine (Steam keeps tracking the new copy).
 

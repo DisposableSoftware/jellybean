@@ -52,6 +52,8 @@ src/address.rs     what the user types for a server address                  ACC
 src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT-8, ACCT-14, ACCT-15
 src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
 src/discovery.rs   LAN discovery over UDP 7359                               ACCT-6
+src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-9
+scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests

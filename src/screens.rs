@@ -26,7 +26,7 @@ pub async fn shared() -> Rc<Shared> {
     let client = Client::new(&accounts.device_id);
     let updater = Updater::new(
         self_update::Source::real(),
-        self_update::supported(std::env::var_os("APPIMAGE").as_deref()),
+        self_update::running_appimage(),
         accounts::dir(),
         env!("CARGO_PKG_VERSION"),
         config::get().check_updates,
@@ -309,6 +309,7 @@ fn note(text: &str) -> gtk::Label {
     gtk::Label::builder()
         .label(text)
         .wrap(true)
+        .max_width_chars(48)
         .css_classes(["dim-label"])
         .build()
 }
@@ -339,6 +340,7 @@ fn text_button(label: &str) -> gtk::Button {
 fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
     gtk::ScrolledWindow::builder()
         .child(child)
+        .focusable(false)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(120)
         .build()
@@ -373,7 +375,9 @@ pub fn server_list(nav: &Rc<Nav>) {
         first.get_or_insert_with(|| button.clone());
         rows.append(&button);
     }
-    page.append(&scrolled(&rows));
+    if !servers.is_empty() {
+        page.append(&scrolled(&rows));
+    }
     let add = text_button("Add server");
     add.connect_clicked(glib::clone!(
         #[strong]
@@ -1013,6 +1017,71 @@ pub(crate) mod tests {
     use super::*;
 
     /// `UPD-3`: what the row says in each state.
+    /// `up` reaches the update row from the first server and from `Add server`; run by
+    /// `ui_tests::gtk` under scripts/manual/unit.sh (it opens a window).
+    pub(crate) fn up_reaches_the_update_row() {
+        use crate::accounts::Accounts;
+        use crate::self_update::Source;
+        let updater = Updater::new(
+            Source::local("http://127.0.0.1:1/x".into()).unwrap(),
+            None,
+            std::env::temp_dir().join(format!("jellybean-test-ui-{}", std::process::id())),
+            "0.1.0",
+            false,
+        );
+        let shared = Rc::new(Shared {
+            accounts: RefCell::new(Accounts::default()),
+            client: Client::new("x"),
+            updater: updater.clone(),
+        });
+        let win = gtk::ApplicationWindow::new(&gtk::Application::new(
+            None::<&str>,
+            gio::ApplicationFlags::NON_UNIQUE,
+        ));
+        let nav = Nav::new(&win, shared.clone());
+        nav.show_list();
+        win.present();
+        let ctx = glib::MainContext::default();
+        let spin = |ms: u64| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < Duration::from_millis(ms) {
+                ctx.iteration(false);
+            }
+        };
+        spin(600);
+        updater.set(State::Available("0.2.0".into()));
+        spin(300);
+        let label = || {
+            gtk::prelude::GtkWindowExt::focus(&win)
+                .and_then(|w| w.downcast::<gtk::Button>().ok())
+                .and_then(|b| b.label())
+                .map(|l| l.to_string())
+        };
+        assert_eq!(
+            label().as_deref(),
+            Some("Add server"),
+            "focus starts on Add server when there are no servers"
+        );
+        win.child_focus(gtk::DirectionType::Up);
+        assert_eq!(
+            label().as_deref(),
+            Some("Update to 0.2.0"),
+            "up reaches the update row"
+        );
+        shared
+            .accounts
+            .borrow_mut()
+            .add("srv1", "Home", "http://h:8096");
+        nav.show_list();
+        spin(500);
+        win.child_focus(gtk::DirectionType::Up);
+        assert_eq!(
+            label().as_deref(),
+            Some("Update to 0.2.0"),
+            "up reaches it from the first server too"
+        );
+    }
+
     #[test]
     fn update_row_states() {
         let row = |s| update_row_text(&s, "0.1.0");

@@ -114,6 +114,7 @@ echo "== $VERSION offered $NEXT"
 LOG=$T/run1.log launch ""
 sleep 2
 OLD_PID=$(pids | head -1)
+echo "APPIMAGE in the app: $(tr '\0' '\n' <"/proc/$OLD_PID/environ" | grep -E '^(APPIMAGE|APPDIR|ARGV0)=' | tr '\n' ' ')"
 wait_for "the start checks the test server (UPD-2)" "grep -c 'GET /api/latest' $T/server.log" 1
 sleep 1
 shot "$OUT/selfupdate-row.png"
@@ -161,5 +162,6 @@ if [ -n "$NEW_PID" ]; then
   check "the next start did not ask the server again within the hour (UPD-2)" "$ASKED" \
     "$(grep -c 'GET /api/latest' "$T/server.log")"
 fi
+[ -z "${SHOW_LOG:-}" ] || { echo "--- app log"; grep -a FOCUS "$T"/run*.log | head -30; }
 echo "screenshots in $OUT"
 [ "$FAILS" = 0 ]
