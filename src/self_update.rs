@@ -190,6 +190,15 @@ pub fn sums_line(sums: &str, name: &str) -> Option<String> {
 
 // ---- support (UPD-1) ---------------------------------------------------------------
 
+/// The AppImage this process runs from, as the environment names it: `APPIMAGE` (a FUSE
+/// mount), or under extract-and-run, where the runtime sets only `APPDIR` and `ARGV0`, an
+/// absolute `ARGV0`.
+pub fn running_appimage() -> Option<PathBuf> {
+    let env = |k: &str| std::env::var_os(k);
+    let named = env("APPIMAGE").or_else(|| env("APPDIR").and_then(|_| env("ARGV0")))?;
+    supported(Some(named.as_os_str()))
+}
+
 /// The AppImage this process runs from, when it can be replaced: an absolute path to a
 /// regular file the user can write, in a folder the user can write.
 pub fn supported(appimage: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
@@ -204,8 +213,16 @@ pub fn supported(appimage: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
     Some(p)
 }
 
+/// Whether the user may write the file, by its permissions: opening a running executable for
+/// writing fails with "text file busy", and the AppImage is running.
 fn writable(p: &Path) -> bool {
-    std::fs::OpenOptions::new().append(true).open(p).is_ok()
+    gio::File::for_path(p)
+        .query_info(
+            "access::can-write",
+            gio::FileQueryInfoFlags::NONE,
+            gio::Cancellable::NONE,
+        )
+        .is_ok_and(|i| i.boolean("access::can-write"))
 }
 
 fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
@@ -689,7 +706,7 @@ impl Updater {
         }
     }
 
-    fn set(&self, s: State) {
+    pub(crate) fn set(&self, s: State) {
         *self.state.borrow_mut() = s.clone();
         self.listeners.borrow_mut().retain(|f| f(&s));
     }

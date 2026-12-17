@@ -1017,10 +1017,15 @@ fn binfmt_appimage() -> bool {
         let p = dir.join("probe");
         std::fs::write(&p, fake_appimage(true, "true")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::process::Command::new(&p).arg("--appimage-version").status().is_ok_and(|s| s.success())
+        std::process::Command::new(&p)
+            .arg("--appimage-version")
+            .status()
+            .is_ok_and(|s| s.success())
     });
     if !works {
-        eprintln!("note: a file with the AppImage marker does not run here (a binfmt handler), so the run check is skipped");
+        eprintln!(
+            "note: a file with the AppImage marker does not run here (a binfmt handler), so the run check is skipped"
+        );
     }
     !works
 }
