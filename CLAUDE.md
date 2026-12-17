@@ -1,6 +1,6 @@
 # Jellybean
 
-A starting point for GTK 4 apps on Wayland. Display name **Jellybean**, binary `jellybean`, app ID `io.github.DisposableSoftware.Jellybean`.
+A controller-first Jellyfin client for the Steam Deck and Steam Machine (gamepad and HDMI-CEC remote), playing through libmpv. Display name **Jellybean**, binary `jellybean`, app ID `io.github.DisposableSoftware.Jellybean`.
 
 **What the app does is defined in [`spec/`](spec/README.md).** This file covers how to work on it.
 

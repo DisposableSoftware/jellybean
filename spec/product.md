@@ -1,6 +1,6 @@
 # Product
 
-A starting point for GTK 4 apps on Wayland. Display name **Jellybean**, binary `jellybean`, app ID `io.github.DisposableSoftware.Jellybean`.
+A controller-first Jellyfin client for the Steam Deck and Steam Machine, built for Steam Game Mode and the couch. Display name **Jellybean**, binary `jellybean`, app ID `io.github.DisposableSoftware.Jellybean`.
 
 ## Requirements
 
@@ -11,6 +11,10 @@ A starting point for GTK 4 apps on Wayland. Display name **Jellybean**, binary `
 | `PROD-3` | Simple toolchain: `cargo` inside a Nix devshell, nothing else. | done |
 | `PROD-4` | Easy NixOS integration. | done (see `INT-20`…`INT-24`) |
 | `PROD-5` | Every action has a keybinding users can change (see [keybindings.md](keybindings.md)). | done (ongoing constraint) |
+| `PROD-6` | Browse and play media from one Jellyfin server: sign in, libraries, search, continue watching, playback with audio and subtitle selection, and watched-state reporting. | planned |
+| `PROD-7` | Every screen works with a gamepad alone, and with a TV remote over HDMI-CEC. CEC remotes arrive as ordinary key events, so the app maps keys and has no CEC-specific code unless a spec row says otherwise. | planned |
+| `PROD-8` | Video plays through libmpv with hardware decoding and direct play where the server allows it. | planned |
+| `PROD-9` | Runs in Steam Game Mode as a non-Steam game, and in a desktop session. | planned |
 
 ## Style guide
 
@@ -18,6 +22,9 @@ The shared look, feel and wording of DisposableSoftware apps is described in the
 
 ## Non-goals
 
+- Not a Jellyfin admin tool: no library, user or server management.
+- No downloads or offline playback, no Live TV or DVR, and no music playback in the first version.
+- No pointer-first UI: a mouse works, but nothing needs one.
 - No libadwaita. It fights custom theming and transparency.
 
 ## Stack constraints
