@@ -1,6 +1,6 @@
 ---
 name: bug
-description: Turn a bug report for Template App into a reproduction, a root cause, and the spec change that makes the expected behaviour explicit, then ask the user to approve it and either implement the fix through /implement or leave it planned. Use when the user runs /bug.
+description: Turn a bug report for Jellybean into a reproduction, a root cause, and the spec change that makes the expected behaviour explicit, then ask the user to approve it and either implement the fix through /implement or leave it planned. Use when the user runs /bug.
 argument-hint: <what went wrong, and what you expected>
 disable-model-invocation: true
 ---
@@ -22,7 +22,7 @@ Follow the spec-first workflow in `CLAUDE.md`. A bug means the spec failed to pi
 Reproduce the bug before changing anything, and keep the reproduction as the regression check:
 
 - **Unit test first** when the behaviour can be tested without a display (parsing, sorting, paths, ops on a temp dir, CSS generation). Write the test and confirm it fails.
-- **Otherwise a manual script** in `scripts/manual/` (source `lib.sh`), or a new check in the script that already covers the area. Follow "Manual testing" in `CLAUDE.md`: run it headless (`scripts/manual/headless.sh`) unless the bug is in compositor behaviour. On real Hyprland the guards matter most: check there are no `io.github.DisposableSoftware.TemplateApp` clients, and check that the screen isn't locked. If the user is at the machine, ask before a test that opens a window and takes focus. Run it on an empty workspace, and go back afterwards.
+- **Otherwise a manual script** in `scripts/manual/` (source `lib.sh`), or a new check in the script that already covers the area. Follow "Manual testing" in `CLAUDE.md`: run it headless (`scripts/manual/headless.sh`) unless the bug is in compositor behaviour. On real Hyprland the guards matter most: check there are no `io.github.DisposableSoftware.Jellybean` clients, and check that the screen isn't locked. If the user is at the machine, ask before a test that opens a window and takes focus. Run it on an empty workspace, and go back afterwards.
 - Record what you saw (test output, screenshot), so the report can show before and after.
 
 If you can't reproduce it, say what you tried and ask the user for the missing detail. Don't guess at a fix.

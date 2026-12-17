@@ -1,6 +1,6 @@
 ---
 name: feature
-description: Turn a feature or change request for Template App into spec changes and get the user's approval, then either implement it through /implement or leave it planned. Use when the user runs /feature, or asks for new behaviour or a change to existing behaviour.
+description: Turn a feature or change request for Jellybean into spec changes and get the user's approval, then either implement it through /implement or leave it planned. Use when the user runs /feature, or asks for new behaviour or a change to existing behaviour.
 argument-hint: <what the feature should do>
 disable-model-invocation: true
 ---
