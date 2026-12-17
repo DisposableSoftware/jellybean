@@ -11,6 +11,7 @@
 | `CONF-5` | `[view] greeting`: the text the window shows (`WIN-1`). | dropped | superseded by `ACCT-1`: the first screen is the server list, so there is no text to set |
 | `CONF-6` | `[appearance] flavor`: `latte`, `frappe`, `macchiato`, `mocha` or `gtk`, default `mocha`. An unknown value falls back to `mocha` with a warning. Style guide: palette.md, "Config". | planned | `config::tests`, `spec_tests` |
 | `CONF-7` | `[appearance] accent`: one of the 14 Catppuccin accent names, default `mauve`, with unknown values falling back to `mauve`; and `opacity`, 0.0 to 1.0 clamped, default `0.85`. Style guide: palette.md, "Config". | planned | `config::tests`, `spec_tests` |
+| `CONF-8` | `[updates] check`: `true` or `false`, default `true`. When `false` the app does not look for a newer release at start (`UPD-2`); `Check again` still works. | planned | `config::tests`, `spec_tests` |
 
 ## Defaults
 
@@ -19,6 +20,7 @@
 |---------|-----|---------|
 | `window` | `width` | `800` |
 | `window` | `height` | `600` |
+| `updates` | `check` | `true` |
 <!-- spec:config:end -->
 
 The defaults for `[keybindings]` are in [keybindings.md](keybindings.md).
