@@ -16,7 +16,7 @@
 | `INT-22` | NixOS module `programs.jellybean`: `enable`, `package`. | done |
 | `INT-23` | Home-manager module `programs.jellybean`: `enable`, `package`, `settings` (generates `config.ini`), `keybindings` (binding name to a list of keys; generates `keybindings.ini`, lists joined with `;`). | done |
 | `INT-24` | `nix flake check` passes, and it runs `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check` as well as the tests. | done |
-| `INT-44` | The package builds against libsoup 3 and the wrapped binary finds `glib-networking`, so `https://` servers connect; the devshell has both. | partial: it builds, and the devshell has the TLS module, but no `https://` request has been made yet; `ACCT-17` checks it |
+| `INT-44` | The package builds against libsoup 3 and the wrapped binary finds `glib-networking`, so `https://` servers connect; the devshell has both. | partial: it builds and the wrapped binary reaches the TLS handshake (`scripts/manual/tls.sh`: a certificate error, not a missing module), but a successful https session with a trusted certificate has not been made |
 
 ## Command line and manual
 

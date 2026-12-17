@@ -48,6 +48,12 @@ src/cli.rs         --help and --version, before GTK starts                   INT
 src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CONF KEY-2
 src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, hint labels   KEY, WIN-6
 src/window.rs      the main window, hint bar, navigation actions             WIN, KEY-6
+src/address.rs     what the user types for a server address                  ACCT-7
+src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT-8, ACCT-14, ACCT-15
+src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
+src/discovery.rs   LAN discovery over UDP 7359                               ACCT-6
+src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
+src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests
 src/ui_tests.rs    the one test that initialises GTK (keys, window); window tests run only from scripts/manual/unit.sh
 scripts/manual/    UI checks (lib.sh helpers; headless.sh runs one in a headless sway)
@@ -72,6 +78,7 @@ spec/              the specification
 - To match another app's behaviour, read its source (`nix build nixpkgs#<app>.src`) rather than guessing.
 - Comments only when the reason is not obvious.
 - Unit tests that use GTK must call `gtk::init()` and skip if it fails, because the `nix build` sandbox has no display. GTK may only be initialised on one thread, so keep GTK checks in one test.
+- Every test that touches GIO or libsoup starts with `crate::test_support::warm_up()`. Without it two threads can deadlock inside GLib while registering types, which hung `nix build` for an hour.
 - A test that opens a window goes in `ui_tests::gtk` and runs through `scripts/manual/headless.sh scripts/manual/unit.sh`, never on the user's desktop. `cargo test` outside a display skips GTK tests silently, so a green plain run proves nothing about them.
 - Commits: `spec: <summary>` for spec changes, a `Spec: ID, ID` trailer on code commits, `BREAKING` in the body for incompatible changes (`scripts/release-check.sh` reads all three). No Claude-Session links in commit messages.
 

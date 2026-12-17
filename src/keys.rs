@@ -122,6 +122,34 @@ pub fn label(name: &str) -> Option<String> {
     Some(gtk::accelerator_get_label(key, mods).to_string())
 }
 
+/// A key a text field types or edits with (`KEY-12`): a printable character with or
+/// without Shift, `left`, `right`, BackSpace, Delete, Home or End.
+fn is_typing_key(accel: &str) -> bool {
+    let Some((key, mods)) = gtk::accelerator_parse(accel) else {
+        return false;
+    };
+    if !(mods - gdk::ModifierType::SHIFT_MASK).is_empty() {
+        return false;
+    }
+    key.to_unicode().is_some_and(|c| !c.is_control())
+        || [
+            gdk::Key::Left,
+            gdk::Key::Right,
+            gdk::Key::BackSpace,
+            gdk::Key::Delete,
+            gdk::Key::Home,
+            gdk::Key::End,
+        ]
+        .contains(&key)
+}
+
+fn text_field_has_focus(widget: &gtk::Widget) -> bool {
+    widget
+        .downcast_ref::<gtk::Window>()
+        .and_then(gtk::prelude::GtkWindowExt::focus)
+        .is_some_and(|f| f.is::<gtk::Editable>())
+}
+
 /// One capture-phase controller for every binding (`KEY-1`), so keys GTK can't name work too.
 pub fn controller() -> gtk::ShortcutController {
     let controller = gtk::ShortcutController::new();
@@ -129,10 +157,16 @@ pub fn controller() -> gtk::ShortcutController {
     for ((_, action, _, _), accels) in resolve(&config::get().keybindings) {
         for accel in accels {
             if let Some(t) = trigger(&accel) {
-                controller.add_shortcut(gtk::Shortcut::new(
-                    Some(t),
-                    Some(gtk::NamedAction::new(action)),
-                ));
+                let typing = is_typing_key(&accel);
+                let name: &'static str = action;
+                let act = gtk::CallbackAction::new(move |widget, _| {
+                    if typing && text_field_has_focus(widget) {
+                        return glib::Propagation::Proceed;
+                    }
+                    let _ = widget.activate_action(name, None);
+                    glib::Propagation::Stop
+                });
+                controller.add_shortcut(gtk::Shortcut::new(Some(t), Some(act)));
             }
         }
     }
@@ -144,6 +178,35 @@ pub(crate) mod tests {
     use super::*;
 
     /// Run by `ui_tests::gtk`, which initialises GTK.
+    pub(crate) fn typing_keys() {
+        for typing in [
+            "o",
+            "space",
+            "<Shift>n",
+            "Left",
+            "Right",
+            "BackSpace",
+            "Delete",
+        ] {
+            assert!(is_typing_key(typing), "{typing} types");
+        }
+        for other in [
+            "Return",
+            "Escape",
+            "Up",
+            "Down",
+            "F10",
+            "<Ctrl>Left",
+            "<Ctrl>q",
+            "AudioPlay",
+            "MenuKB",
+            "0x10081160",
+            "KP_Enter",
+        ] {
+            assert!(!is_typing_key(other), "{other} does not type");
+        }
+    }
+
     pub(crate) fn accelerators() {
         for (name, _, _, accels) in BINDINGS {
             for a in *accels {

@@ -1,0 +1,843 @@
+use crate::accounts::{self, Accounts, Server, Session};
+use crate::jellyfin::{Auth, Client, Error};
+use crate::{discovery, keys};
+use gtk::{gio, glib, prelude::*};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// What every window shares: the saved servers and the HTTP client (`ACCT-15`).
+pub struct Shared {
+    pub accounts: RefCell<Accounts>,
+    pub client: Client,
+}
+
+thread_local! {
+    static SHARED: std::cell::OnceCell<Rc<Shared>> = const { std::cell::OnceCell::new() };
+}
+
+pub async fn shared() -> Rc<Shared> {
+    if let Some(s) = SHARED.with(|s| s.get().cloned()) {
+        return s;
+    }
+    let accounts = accounts::load(&accounts::dir()).await;
+    let client = Client::new(&accounts.device_id);
+    let loaded = Rc::new(Shared {
+        accounts: RefCell::new(accounts),
+        client,
+    });
+    SHARED.with(|s| s.get_or_init(|| loaded).clone())
+}
+
+impl Shared {
+    /// Writes `accounts.ini` in the background; a failure is warned about.
+    pub fn save(self: &Rc<Self>) {
+        let snapshot = self.accounts.borrow().clone();
+        glib::spawn_future_local(async move {
+            if let Err(e) = accounts::save(&accounts::dir(), &snapshot).await {
+                glib::g_warning!(
+                    "jellybean",
+                    "accounts.ini can't be written: {}",
+                    e.message()
+                );
+            }
+        });
+    }
+}
+
+type Hints = Vec<(&'static str, &'static str)>;
+type OptionsFn = Rc<dyn Fn(&gtk::Widget)>;
+
+struct Page {
+    widget: gtk::Widget,
+    hints: Hints,
+    tasks: Vec<glib::JoinHandle<()>>,
+    options: Option<OptionsFn>,
+}
+
+/// The screens of one window and the way back through them (`KEY-6`).
+pub struct Nav {
+    pub shared: Rc<Shared>,
+    stack: gtk::Stack,
+    bar: gtk::Box,
+    window: glib::WeakRef<gtk::ApplicationWindow>,
+    pages: RefCell<Vec<Page>>,
+    next_name: Cell<u32>,
+}
+
+impl Nav {
+    pub fn new(window: &gtk::ApplicationWindow, shared: Rc<Shared>) -> Rc<Self> {
+        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        let bar = gtk::Box::builder()
+            .spacing(24)
+            .halign(gtk::Align::Center)
+            .margin_top(12)
+            .margin_bottom(12)
+            .css_classes(["hint-bar"])
+            .build();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&stack);
+        content.append(&bar);
+        window.set_child(Some(&content));
+        let nav = Rc::new(Self {
+            shared,
+            stack,
+            bar,
+            window: window.downgrade(),
+            pages: RefCell::new(Vec::new()),
+            next_name: Cell::new(0),
+        });
+        let weak = Rc::downgrade(&nav);
+        window.connect_focus_widget_notify(move |_| {
+            if let Some(nav) = weak.upgrade() {
+                nav.refresh_hints();
+            }
+        });
+        nav
+    }
+
+    pub fn window(&self) -> Option<gtk::ApplicationWindow> {
+        self.window.upgrade()
+    }
+
+    fn focus_in_text_field(&self) -> bool {
+        self.window()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            .is_some_and(|f| f.is::<gtk::Editable>())
+    }
+
+    fn refresh_hints(&self) {
+        while let Some(child) = self.bar.first_child() {
+            self.bar.remove(&child);
+        }
+        let pages = self.pages.borrow();
+        let Some(page) = pages.last() else { return };
+        for (text, binding) in &page.hints {
+            let text = match keys::label(binding) {
+                Some(key) => format!("{key}  {text}"),
+                None => (*text).to_owned(),
+            };
+            self.bar.append(
+                &gtk::Label::builder()
+                    .label(text)
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
+        }
+        if steam_keyboard_hint(
+            self.focus_in_text_field(),
+            std::env::var_os("SteamGameId").is_some(),
+        ) {
+            self.bar.append(
+                &gtk::Label::builder()
+                    .label("Steam+X  Keyboard")
+                    .css_classes(["dim-label"])
+                    .build(),
+            );
+        }
+    }
+
+    /// Shows a screen on top of the others. `tasks` are aborted when it is left.
+    fn push(
+        self: &Rc<Self>,
+        widget: &impl IsA<gtk::Widget>,
+        hints: Hints,
+        tasks: Vec<glib::JoinHandle<()>>,
+        options: Option<OptionsFn>,
+    ) {
+        let n = self.next_name.get();
+        self.next_name.set(n + 1);
+        let name = format!("page{n}");
+        self.stack.add_named(widget, Some(&name));
+        self.stack.set_visible_child_name(&name);
+        self.pages.borrow_mut().push(Page {
+            widget: widget.clone().upcast(),
+            hints,
+            tasks,
+            options,
+        });
+        self.refresh_hints();
+    }
+
+    /// Attaches a background task to the screen on top, to be stopped when it is left.
+    fn spawn(self: &Rc<Self>, fut: impl std::future::Future<Output = ()> + 'static) {
+        let handle = glib::spawn_future_local(fut);
+        if let Some(page) = self.pages.borrow_mut().last_mut() {
+            page.tasks.push(handle);
+        }
+    }
+
+    fn pop_one(&self) {
+        let Some(page) = self.pages.borrow_mut().pop() else {
+            return;
+        };
+        for t in &page.tasks {
+            t.abort();
+        }
+        self.stack.remove(&page.widget);
+    }
+
+    /// `back`: one screen up, or `Quit Jellybean?` on the first one (`KEY-6`).
+    pub fn back(self: &Rc<Self>) {
+        if self.pages.borrow().len() > 1 {
+            self.pop_one();
+            if let Some(page) = self.pages.borrow().last() {
+                self.stack.set_visible_child(&page.widget);
+            }
+            self.refresh_hints();
+            self.focus_first();
+        } else if let Some(w) = self.window() {
+            confirm_quit(&w);
+        }
+    }
+
+    /// `options` on the focused item (`KEY-7`).
+    pub fn options(self: &Rc<Self>) {
+        let (cb, focus) = {
+            let pages = self.pages.borrow();
+            let cb = pages.last().and_then(|p| p.options.clone());
+            let focus = self
+                .window()
+                .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+            (cb, focus)
+        };
+        if let (Some(cb), Some(focus)) = (cb, focus) {
+            cb(&focus);
+        }
+    }
+
+    fn abort_top_tasks(&self) {
+        if let Some(page) = self.pages.borrow_mut().last_mut() {
+            for t in page.tasks.drain(..) {
+                t.abort();
+            }
+        }
+    }
+
+    fn focus_first(&self) {
+        let top = self.pages.borrow().last().map(|p| p.widget.clone());
+        if let Some(top) = top {
+            glib::idle_add_local_once(move || {
+                top.child_focus(gtk::DirectionType::TabForward);
+            });
+        }
+    }
+
+    /// Drops every screen and shows the server list.
+    pub fn show_list(self: &Rc<Self>) {
+        while !self.pages.borrow().is_empty() {
+            self.pop_one();
+        }
+        self.show_list_on_top();
+    }
+
+    fn show_list_on_top(self: &Rc<Self>) {
+        server_list(self);
+    }
+}
+
+/// `ACCT-18`.
+pub fn steam_keyboard_hint(focus_in_text_field: bool, steam_game_id_set: bool) -> bool {
+    focus_in_text_field && steam_game_id_set
+}
+
+fn confirm_quit(window: &gtk::ApplicationWindow) {
+    let dialog = gtk::AlertDialog::builder()
+        .message("Quit Jellybean?")
+        .buttons(["Stay", "Quit"])
+        .default_button(0)
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    dialog.choose(
+        Some(window),
+        gio::Cancellable::NONE,
+        glib::clone!(
+            #[weak]
+            window,
+            move |answer| {
+                if answer == Ok(1)
+                    && let Some(app) = window.application()
+                {
+                    app.quit();
+                }
+            }
+        ),
+    );
+}
+
+fn page_box() -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .margin_top(24)
+        .margin_bottom(24)
+        .width_request(480)
+        .build()
+}
+
+fn title(text: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .css_classes(["title-2"])
+        .build()
+}
+
+fn note(text: &str) -> gtk::Label {
+    gtk::Label::builder()
+        .label(text)
+        .wrap(true)
+        .css_classes(["dim-label"])
+        .build()
+}
+
+fn row_button(id: &str, primary: &str, secondary: &str) -> gtk::Button {
+    let inner = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    inner.append(
+        &gtk::Label::builder()
+            .label(primary)
+            .halign(gtk::Align::Start)
+            .css_classes(["heading"])
+            .build(),
+    );
+    inner.append(
+        &gtk::Label::builder()
+            .label(secondary)
+            .halign(gtk::Align::Start)
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    gtk::Button::builder().child(&inner).name(id).build()
+}
+
+fn text_button(label: &str) -> gtk::Button {
+    gtk::Button::with_label(label)
+}
+
+fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
+    gtk::ScrolledWindow::builder()
+        .child(child)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(120)
+        .build()
+}
+
+// --- The server list (ACCT-1 to ACCT-4) ---------------------------------------------
+
+pub fn server_list(nav: &Rc<Nav>) {
+    let page = page_box();
+    page.append(&title("Servers"));
+    let status = note("");
+    page.append(&status);
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let servers = nav.shared.accounts.borrow().servers.clone();
+    let mut first = None;
+    for server in &servers {
+        let who = match &server.session {
+            Some(s) => format!("{}  ·  {}", server.address, s.user_name),
+            None => format!("{}  ·  Not signed in", server.address),
+        };
+        let button = row_button(&server.id, &server.name, &who);
+        button.connect_clicked(glib::clone!(
+            #[strong]
+            nav,
+            #[weak]
+            status,
+            #[strong(rename_to = id)]
+            server.id,
+            move |_| open_server(&nav, &id, &status)
+        ));
+        first.get_or_insert_with(|| button.clone());
+        rows.append(&button);
+    }
+    page.append(&scrolled(&rows));
+    let add = text_button("Add server");
+    add.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| add_server(&nav)
+    ));
+    page.append(&add);
+
+    let options: OptionsFn = Rc::new(glib::clone!(
+        #[strong]
+        nav,
+        move |focus: &gtk::Widget| {
+            let id = focus
+                .ancestor(gtk::Button::static_type())
+                .map(|b| b.widget_name().to_string())
+                .unwrap_or_default();
+            server_options(&nav, &id);
+        }
+    ));
+    nav.push(
+        &page,
+        vec![
+            ("Select", "accept"),
+            ("Options", "options"),
+            ("Back", "back"),
+        ],
+        Vec::new(),
+        Some(options),
+    );
+    let focus = first.unwrap_or(add);
+    glib::idle_add_local_once(move || {
+        focus.grab_focus();
+    });
+}
+
+/// `ACCT-3`: sign out or remove the focused server.
+fn server_options(nav: &Rc<Nav>, id: &str) {
+    let Some(server) = nav.shared.accounts.borrow().find(id).cloned() else {
+        return;
+    };
+    let Some(window) = nav.window() else { return };
+    let mut buttons = vec!["Cancel"];
+    if server.session.is_some() {
+        buttons.push("Sign out");
+    }
+    buttons.push("Remove");
+    let dialog = gtk::AlertDialog::builder()
+        .message(server.name.as_str())
+        .buttons(buttons.clone())
+        .default_button(0)
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    let nav = nav.clone();
+    dialog.choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+        let Ok(i) = answer else { return };
+        match buttons.get(i as usize).copied() {
+            Some("Sign out") => sign_out(&nav, &server),
+            Some("Remove") => confirm_remove(&nav, &server),
+            _ => {}
+        }
+    });
+}
+
+fn confirm_remove(nav: &Rc<Nav>, server: &Server) {
+    let Some(window) = nav.window() else { return };
+    let dialog = gtk::AlertDialog::builder()
+        .message(format!("Remove {}?", server.name))
+        .buttons(["Keep", "Remove"])
+        .default_button(0)
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    let (nav, id) = (nav.clone(), server.id.clone());
+    dialog.choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+        if answer == Ok(1) {
+            nav.shared.accounts.borrow_mut().remove(&id);
+            nav.shared.save();
+            nav.show_list();
+        }
+    });
+}
+
+/// `ACCT-13`.
+fn sign_out(nav: &Rc<Nav>, server: &Server) {
+    let (nav, server) = (nav.clone(), server.clone());
+    glib::spawn_future_local(async move {
+        if let Some(session) = &server.session {
+            let _ = nav
+                .shared
+                .client
+                .sign_out(&server.address, &session.token)
+                .await;
+        }
+        if let Some(s) = nav.shared.accounts.borrow_mut().find_mut(&server.id) {
+            s.session = None;
+        }
+        nav.shared.save();
+        nav.show_list();
+    });
+}
+
+/// `ACCT-2`, `ACCT-12`.
+fn open_server(nav: &Rc<Nav>, id: &str, status: &gtk::Label) {
+    let Some(server) = nav.shared.accounts.borrow().find(id).cloned() else {
+        return;
+    };
+    let Some(session) = server.session.clone() else {
+        sign_in_screen(nav, &server, "");
+        return;
+    };
+    status.set_label(&format!("Checking {}…", server.name));
+    let (nav, status) = (nav.clone(), status.clone());
+    nav.clone().spawn(async move {
+        match nav
+            .shared
+            .client
+            .check_session(&server.address, &session.token)
+            .await
+        {
+            Ok(()) => signed_in_screen(&nav, &server),
+            Err(Error::Unauthorized) => {
+                if let Some(s) = nav.shared.accounts.borrow_mut().find_mut(&server.id) {
+                    s.session = None;
+                }
+                nav.shared.save();
+                sign_in_screen(&nav, &server, &Error::Unauthorized.describe(&server.name));
+            }
+            Err(e) => status.set_label(&e.describe(&server.name)),
+        }
+    });
+}
+
+// --- Adding a server (ACCT-5 to ACCT-8) ----------------------------------------------
+
+fn add_server(nav: &Rc<Nav>) {
+    let page = page_box();
+    page.append(&title("Add server"));
+    let found_label = note("Looking for servers on this network…");
+    page.append(&found_label);
+    let found_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    page.append(&scrolled(&found_box));
+    let enter = text_button("Enter address");
+    enter.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| enter_address(&nav)
+    ));
+    page.append(&enter);
+    nav.push(
+        &page,
+        vec![("Select", "accept"), ("Back", "back")],
+        Vec::new(),
+        None,
+    );
+    let nav2 = nav.clone();
+    nav.spawn(async move {
+        loop {
+            let found = discovery::probe(
+                &format!("255.255.255.255:{}", discovery::PORT),
+                Duration::from_millis(1500),
+            )
+            .await;
+            let saved: Vec<String> = nav2
+                .shared
+                .accounts
+                .borrow()
+                .servers
+                .iter()
+                .map(|s| s.id.clone())
+                .collect();
+            let had_focus = found_box.first_child().is_some_and(|c| c.has_focus());
+            while let Some(child) = found_box.first_child() {
+                found_box.remove(&child);
+            }
+            let mut count = 0;
+            for f in found.iter().filter(|f| !saved.contains(&f.id)) {
+                let button = row_button(&f.id, &f.name, &f.address);
+                button.connect_clicked(glib::clone!(
+                    #[strong]
+                    nav2,
+                    #[strong]
+                    f,
+                    move |_| {
+                        let i = nav2
+                            .shared
+                            .accounts
+                            .borrow_mut()
+                            .add(&f.id, &f.name, &f.address);
+                        let server = nav2.shared.accounts.borrow().servers[i].clone();
+                        nav2.shared.save();
+                        sign_in_screen(&nav2, &server, "");
+                    }
+                ));
+                found_box.append(&button);
+                count += 1;
+            }
+            found_label.set_label(if count == 0 {
+                "No new servers found on this network."
+            } else {
+                "Found on this network:"
+            });
+            if had_focus && let Some(first) = found_box.first_child() {
+                first.grab_focus();
+            }
+            glib::timeout_future(Duration::from_secs(5)).await;
+        }
+    });
+    glib::idle_add_local_once(move || {
+        enter.grab_focus();
+    });
+}
+
+/// `ACCT-7`.
+fn enter_address(nav: &Rc<Nav>) {
+    let page = page_box();
+    page.append(&title("Server address"));
+    let entry = gtk::Entry::builder()
+        .placeholder_text("192.168.1.5 or https://jellyfin.example.com")
+        .input_purpose(gtk::InputPurpose::Url)
+        .build();
+    page.append(&entry);
+    let message = note("");
+    page.append(&message);
+    let connect = text_button("Connect");
+    page.append(&connect);
+
+    let submit = {
+        let (nav, entry, message) = (nav.clone(), entry.clone(), message.clone());
+        Rc::new(move || {
+            let Some(address) = crate::address::parse(&entry.text()) else {
+                message.set_label("That isn't an address");
+                return;
+            };
+            message.set_label(&format!("Connecting to {address}…"));
+            let (nav, message) = (nav.clone(), message.clone());
+            nav.clone().spawn(async move {
+                match nav.shared.client.public_info(&address).await {
+                    Ok(info) => {
+                        let i = nav
+                            .shared
+                            .accounts
+                            .borrow_mut()
+                            .add(&info.id, &info.name, &address);
+                        let server = nav.shared.accounts.borrow().servers[i].clone();
+                        nav.shared.save();
+                        sign_in_screen(&nav, &server, "");
+                    }
+                    Err(e) => message.set_label(&e.describe(&address)),
+                }
+            });
+        })
+    };
+    entry.connect_activate({
+        let submit = submit.clone();
+        move |_| submit()
+    });
+    connect.connect_clicked(move |_| submit());
+    nav.push(
+        &page,
+        vec![("Select", "accept"), ("Back", "back")],
+        Vec::new(),
+        None,
+    );
+    glib::idle_add_local_once(move || {
+        entry.grab_focus();
+    });
+}
+
+// --- Signing in (ACCT-9 to ACCT-11) ---------------------------------------------------
+
+fn finish_sign_in(nav: &Rc<Nav>, server: &Server, auth: Auth) {
+    if let Some(s) = nav.shared.accounts.borrow_mut().find_mut(&server.id) {
+        s.session = Some(Session {
+            user_name: auth.user_name,
+            user_id: auth.user_id,
+            token: auth.token,
+        });
+    }
+    nav.shared.save();
+    let server = nav
+        .shared
+        .accounts
+        .borrow()
+        .find(&server.id)
+        .cloned()
+        .unwrap_or_else(|| server.clone());
+    nav.show_list();
+    signed_in_screen(nav, &server);
+}
+
+fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
+    let page = page_box();
+    page.append(&title(&format!("Sign in to {}", server.name)));
+    let notice = note(message);
+    page.append(&notice);
+    let panels = gtk::Stack::new();
+    page.append(&panels);
+
+    // Quick Connect panel.
+    let qc = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    qc.append(&note(
+        "On another device signed in to Jellyfin, open Settings, then Quick Connect, and enter this code:",
+    ));
+    let code = gtk::Label::builder()
+        .label("…")
+        .css_classes(["title-1"])
+        .selectable(false)
+        .build();
+    code.add_css_class("quick-connect-code");
+    qc.append(&code);
+    let use_password = text_button("Use password");
+    qc.append(&use_password);
+    panels.add_named(&qc, Some("qc"));
+
+    // Password panel.
+    let pw = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    let user = gtk::Entry::builder().placeholder_text("Username").build();
+    if let Some(s) = &server.session {
+        user.set_text(&s.user_name);
+    }
+    let pass = gtk::PasswordEntry::builder()
+        .placeholder_text("Password")
+        .show_peek_icon(true)
+        .build();
+    let sign_in = text_button("Sign in");
+    let use_qc = text_button("Use Quick Connect");
+    pw.append(&user);
+    pw.append(&pass);
+    pw.append(&sign_in);
+    pw.append(&use_qc);
+    panels.add_named(&pw, Some("pw"));
+
+    let qc_on = Rc::new(Cell::new(false));
+    nav.push(
+        &page,
+        vec![("Select", "accept"), ("Back", "back")],
+        Vec::new(),
+        None,
+    );
+
+    // Start (or restart) the Quick Connect wait.
+    let start_qc: Rc<dyn Fn()> = Rc::new({
+        let (nav, server, code, notice, panels) = (
+            nav.clone(),
+            server.clone(),
+            code.clone(),
+            notice.clone(),
+            panels.clone(),
+        );
+        move || {
+            panels.set_visible_child_name("qc");
+            let (nav2, server, code, notice) =
+                (nav.clone(), server.clone(), code.clone(), notice.clone());
+            nav.spawn(async move {
+                let result = nav2
+                    .shared
+                    .client
+                    .quick_connect(&server.address, Duration::from_secs(3), |c| {
+                        code.set_label(c)
+                    })
+                    .await;
+                match result {
+                    Ok(auth) => finish_sign_in(&nav2, &server, auth),
+                    Err(e) => notice.set_label(&e.describe(&server.name)),
+                }
+            });
+        }
+    });
+
+    use_password.connect_clicked(glib::clone!(
+        #[weak]
+        panels,
+        #[weak]
+        user,
+        #[strong]
+        nav,
+        move |_| {
+            nav.abort_top_tasks();
+            panels.set_visible_child_name("pw");
+            user.grab_focus();
+        }
+    ));
+    use_qc.connect_clicked({
+        let start_qc = start_qc.clone();
+        move |_| start_qc()
+    });
+    user.connect_activate(glib::clone!(
+        #[weak]
+        pass,
+        move |_| {
+            pass.grab_focus();
+        }
+    ));
+    let submit = Rc::new({
+        let (nav, server, user, pass, notice) = (
+            nav.clone(),
+            server.clone(),
+            user.clone(),
+            pass.clone(),
+            notice.clone(),
+        );
+        move || {
+            let (name, password) = (user.text().to_string(), pass.text().to_string());
+            if name.is_empty() {
+                notice.set_label("Enter your username");
+                user.grab_focus();
+                return;
+            }
+            notice.set_label("Signing in…");
+            let (nav2, server, notice) = (nav.clone(), server.clone(), notice.clone());
+            nav.spawn(async move {
+                match nav2
+                    .shared
+                    .client
+                    .sign_in(&server.address, &name, &password)
+                    .await
+                {
+                    Ok(auth) => finish_sign_in(&nav2, &server, auth),
+                    Err(Error::Unauthorized) => notice.set_label("Wrong username or password"),
+                    Err(e) => notice.set_label(&e.describe(&server.name)),
+                }
+            });
+        }
+    });
+    pass.connect_activate({
+        let submit = submit.clone();
+        move |_| submit()
+    });
+    sign_in.connect_clicked(move |_| submit());
+
+    // Which panel? Quick Connect when the server has it on (ACCT-9).
+    panels.set_visible_child_name("pw");
+    let (nav2, address, qc_flag, user) = (nav.clone(), server.address.clone(), qc_on, user.clone());
+    nav.spawn(async move {
+        if nav2.shared.client.quick_connect_enabled(&address).await {
+            qc_flag.set(true);
+            start_qc();
+        } else {
+            user.grab_focus();
+        }
+    });
+    glib::idle_add_local_once(move || {
+        use_password.grab_focus();
+    });
+}
+
+// --- Signed in (ACCT-12, ACCT-13) -----------------------------------------------------
+
+fn signed_in_screen(nav: &Rc<Nav>, server: &Server) {
+    let page = page_box();
+    let user = server
+        .session
+        .as_ref()
+        .map(|s| s.user_name.clone())
+        .unwrap_or_default();
+    page.append(&title(&server.name));
+    page.append(
+        &gtk::Label::builder()
+            .label(format!("Signed in as {user}"))
+            .build(),
+    );
+    let out = text_button("Sign out");
+    out.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        #[strong]
+        server,
+        move |_| sign_out(&nav, &server)
+    ));
+    let back = text_button("Back to servers");
+    back.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| nav.show_list()
+    ));
+    page.append(&out);
+    page.append(&back);
+    nav.push(
+        &page,
+        vec![("Select", "accept"), ("Back", "back")],
+        Vec::new(),
+        None,
+    );
+    glib::idle_add_local_once(move || {
+        back.grab_focus();
+    });
+}

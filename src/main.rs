@@ -1,8 +1,15 @@
+mod accounts;
+mod address;
 mod cli;
 mod config;
+mod discovery;
+mod jellyfin;
 mod keys;
+mod screens;
 #[cfg(test)]
 mod spec_tests;
+#[cfg(test)]
+mod test_support;
 #[cfg(test)]
 mod ui_tests;
 mod window;

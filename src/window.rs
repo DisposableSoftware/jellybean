@@ -1,28 +1,18 @@
+use crate::screens::{self, Nav};
 use crate::{config, keys};
 use gtk::{gio, glib, prelude::*};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-/// Opens a main window (`WIN-1`).
+/// Opens a main window (`WIN-1`): the server list (`ACCT-1`), once the saved servers
+/// are read.
 pub fn open(app: &gtk::Application) {
     let cfg = config::get();
-    let label = gtk::Label::builder()
-        .label("Jellybean")
-        .css_classes(["title-1"])
-        .hexpand(true)
-        .vexpand(true)
-        .build();
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&label);
-    content.append(&hint_bar(&[
-        ("Select", "accept"),
-        ("Back", "back"),
-        ("Menu", "menu"),
-    ]));
     let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title("Jellybean")
         .default_width(cfg.width)
         .default_height(cfg.height)
-        .child(&content)
         .build();
 
     let new_window = gio::ActionEntry::builder("new-window")
@@ -33,38 +23,51 @@ pub fn open(app: &gtk::Application) {
         ))
         .build();
     window.add_action_entries([new_window]);
-    add_input_actions(&window);
+
+    let nav: Rc<RefCell<Option<Rc<Nav>>>> = Rc::default();
+    let on_back: Rc<dyn Fn()> = Rc::new({
+        let nav = nav.clone();
+        move || {
+            let current = nav.borrow().clone();
+            if let Some(nav) = current {
+                nav.back();
+            }
+        }
+    });
+    let on_options: Rc<dyn Fn()> = Rc::new({
+        let nav = nav.clone();
+        move || {
+            let current = nav.borrow().clone();
+            if let Some(nav) = current {
+                nav.options();
+            }
+        }
+    });
+    add_input_actions(&window, on_back, on_options);
     window.add_controller(keys::controller());
     window.present();
-}
 
-/// The hint bar (`WIN-6`): each action's label and its first live key.
-fn hint_bar(hints: &[(&str, &str)]) -> gtk::Box {
-    let bar = gtk::Box::builder()
-        .spacing(24)
-        .halign(gtk::Align::Center)
-        .margin_top(12)
-        .margin_bottom(12)
-        .css_classes(["hint-bar"])
-        .build();
-    for (text, binding) in hints {
-        let text = match keys::label(binding) {
-            Some(key) => format!("{key}  {text}"),
-            None => (*text).to_owned(),
-        };
-        bar.append(
-            &gtk::Label::builder()
-                .label(text)
-                .css_classes(["dim-label"])
-                .build(),
-        );
-    }
-    bar
+    glib::spawn_future_local(glib::clone!(
+        #[weak]
+        window,
+        async move {
+            let shared = screens::shared().await;
+            let n = Nav::new(&window, shared);
+            n.show_list();
+            *nav.borrow_mut() = Some(n);
+        }
+    ));
 }
 
 /// The navigation, options, menu and playback actions (`KEY-6` to `KEY-8`), and
-/// keyboard focus that stays visible (`KEY-11`).
-pub fn add_input_actions(window: &gtk::ApplicationWindow) {
+/// keyboard focus that stays visible (`KEY-11`). `back` and `options` go to the
+/// screens; the playback actions and `menu` do nothing until there is a player and an
+/// app menu.
+pub fn add_input_actions(
+    window: &gtk::ApplicationWindow,
+    on_back: Rc<dyn Fn()>,
+    on_options: Rc<dyn Fn()>,
+) {
     let mut actions = Vec::new();
     for (name, direction) in [
         ("focus-up", gtk::DirectionType::Up),
@@ -83,21 +86,33 @@ pub fn add_input_actions(window: &gtk::ApplicationWindow) {
     actions.push(
         gio::ActionEntry::builder("accept")
             .activate(|w: &gtk::ApplicationWindow, _, _| {
-                if let Some(focus) = GtkWindowExt::focus(w) {
-                    focus.activate();
+                if let Some(focus) = gtk::prelude::GtkWindowExt::focus(w) {
+                    // A text field's focus is its inner GtkText: Return must reach the entry.
+                    let entry = focus
+                        .ancestor(gtk::Entry::static_type())
+                        .or_else(|| focus.ancestor(gtk::PasswordEntry::static_type()));
+                    match entry {
+                        Some(entry) => entry.emit_by_name::<()>("activate", &[]),
+                        None => {
+                            focus.activate();
+                        }
+                    }
                 }
             })
             .build(),
     );
     actions.push(
         gio::ActionEntry::builder("back")
-            .activate(|w: &gtk::ApplicationWindow, _, _| confirm_quit(w))
+            .activate(move |_: &gtk::ApplicationWindow, _, _| on_back())
             .build(),
     );
-    // No screen has options, an app menu or a player yet: these do nothing until one does.
+    actions.push(
+        gio::ActionEntry::builder("options")
+            .activate(move |_: &gtk::ApplicationWindow, _, _| on_options())
+            .build(),
+    );
     for name in [
         "menu",
-        "options",
         "play-pause",
         "seek-back",
         "seek-forward",
@@ -120,32 +135,6 @@ pub fn add_input_actions(window: &gtk::ApplicationWindow) {
     });
 }
 
-/// `back` on the first screen: `Quit Jellybean?`, focus on `Stay`.
-fn confirm_quit(window: &gtk::ApplicationWindow) {
-    let dialog = gtk::AlertDialog::builder()
-        .message("Quit Jellybean?")
-        .buttons(["Stay", "Quit"])
-        .default_button(0)
-        .cancel_button(0)
-        .modal(true)
-        .build();
-    dialog.choose(
-        Some(window),
-        gio::Cancellable::NONE,
-        glib::clone!(
-            #[weak]
-            window,
-            move |answer| {
-                if answer == Ok(1)
-                    && let Some(app) = window.application()
-                {
-                    app.quit();
-                }
-            }
-        ),
-    );
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -164,16 +153,23 @@ pub(crate) mod tests {
             grid.attach(b, (i % 2) as i32, (i / 2) as i32, 1, 1);
         }
         window.set_child(Some(&grid));
-        add_input_actions(&window);
+        let backed = Rc::new(std::cell::Cell::new(0));
+        let counter = backed.clone();
+        add_input_actions(
+            &window,
+            Rc::new(move || counter.set(counter.get() + 1)),
+            Rc::new(|| {}),
+        );
         window.present();
         let ctx = glib::MainContext::default();
         while !window.is_mapped() || buttons.iter().any(|b| b.width() == 0) {
             ctx.iteration(true);
         }
         buttons[0].grab_focus();
-        let focused =
-            |i: usize| GtkWindowExt::focus(&window).as_ref() == Some(buttons[i].upcast_ref());
-        let run = |name: &str| ActionGroupExt::activate_action(&window, name, None);
+        let focused = |i: usize| {
+            gtk::prelude::GtkWindowExt::focus(&window).as_ref() == Some(buttons[i].upcast_ref())
+        };
+        let run = |name: &str| gtk::prelude::ActionGroupExt::activate_action(&window, name, None);
         run("focus-right");
         assert!(focused(1), "right");
         run("focus-down");
@@ -182,6 +178,8 @@ pub(crate) mod tests {
         assert!(focused(2), "left");
         run("focus-up");
         assert!(focused(0), "up");
+        run("back");
+        assert_eq!(backed.get(), 1, "back reaches the screens");
         for name in [
             "accept",
             "menu",
