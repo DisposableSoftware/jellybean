@@ -16,6 +16,8 @@ pub struct Config {
     /// Default window size in logical px.
     pub width: i32,
     pub height: i32,
+    /// `[updates] check`: look for a newer release at start (`CONF-8`).
+    pub check_updates: bool,
     /// Overrides from `keybindings.ini`; see `keys::BINDINGS` for names and defaults.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -25,6 +27,7 @@ impl Default for Config {
         Self {
             width: 800,
             height: 600,
+            check_updates: true,
             keybindings: HashMap::new(),
         }
     }
@@ -56,6 +59,9 @@ impl Config {
         }
         if let Ok(v) = kf.integer("window", "height") {
             cfg.height = v.clamp(200, 8192);
+        }
+        if let Ok(v) = kf.boolean("updates", "check") {
+            cfg.check_updates = v;
         }
         cfg
     }
@@ -153,7 +159,11 @@ mod tests {
     fn reads_settings_and_keybindings_from_their_files() {
         let dir = temp("read");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.ini"), "[window]\nwidth=100\nheight=700\n").unwrap();
+        std::fs::write(
+            dir.join("config.ini"),
+            "[window]\nwidth=100\nheight=700\n[updates]\ncheck=false\n",
+        )
+        .unwrap();
         std::fs::write(
             dir.join("keybindings.ini"),
             "[keybindings]\nquit=<Ctrl>q;<Ctrl><Shift>q\nnew-window=\n",
@@ -162,6 +172,8 @@ mod tests {
         let cfg = Config::load_from(&dir);
         assert_eq!(cfg.width, 300, "clamped");
         assert_eq!(cfg.height, 700);
+        assert!(!cfg.check_updates, "[updates] check = false");
+        assert!(Config::default().check_updates, "on by default");
         assert_eq!(cfg.keybindings["quit"], ["<Ctrl>q", "<Ctrl><Shift>q"]);
         assert!(cfg.keybindings["new-window"].is_empty());
         std::fs::remove_dir_all(&dir).unwrap();

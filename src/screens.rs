@@ -1,6 +1,7 @@
 use crate::accounts::{self, Accounts, Server, Session};
 use crate::jellyfin::{Auth, Client, Error};
-use crate::{discovery, keys};
+use crate::self_update::{self, State, Updater};
+use crate::{config, discovery, keys};
 use gtk::{gio, glib, prelude::*};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,6 +11,7 @@ use std::time::Duration;
 pub struct Shared {
     pub accounts: RefCell<Accounts>,
     pub client: Client,
+    pub updater: Rc<Updater>,
 }
 
 thread_local! {
@@ -22,11 +24,29 @@ pub async fn shared() -> Rc<Shared> {
     }
     let accounts = accounts::load(&accounts::dir()).await;
     let client = Client::new(&accounts.device_id);
+    let updater = Updater::new(
+        self_update::Source::real(),
+        self_update::supported(std::env::var_os("APPIMAGE").as_deref()),
+        accounts::dir(),
+        env!("CARGO_PKG_VERSION"),
+        config::get().check_updates,
+    );
     let loaded = Rc::new(Shared {
         accounts: RefCell::new(accounts),
         client,
+        updater: updater.clone(),
     });
-    SHARED.with(|s| s.get_or_init(|| loaded).clone())
+    let shared = SHARED.with(|s| s.get_or_init(|| loaded).clone());
+    if Rc::ptr_eq(&shared.updater, &updater) {
+        glib::spawn_future_local(async move {
+            updater.tidy().await;
+        });
+        let u = shared.updater.clone();
+        glib::spawn_future_local(async move {
+            u.check(false).await;
+        });
+    }
+    shared
 }
 
 impl Shared {
@@ -329,6 +349,7 @@ fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
 pub fn server_list(nav: &Rc<Nav>) {
     let page = page_box();
     page.append(&title("Servers"));
+    page.append(&update_row(nav));
     let status = note("");
     page.append(&status);
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -840,4 +861,181 @@ fn signed_in_screen(nav: &Rc<Nav>, server: &Server) {
     glib::idle_add_local_once(move || {
         back.grab_focus();
     });
+}
+
+// --- Updating Jellybean (UPD-3, UPD-4, UPD-8) -----------------------------------------
+
+/// The text of the update row and its button, from the state (`UPD-3`).
+pub fn update_row_text(state: &State, current: &str) -> (String, Option<String>) {
+    match state {
+        State::Unsupported => ("Updates come from how you installed it".into(), None),
+        State::UpToDate => (
+            format!("Jellybean {current} is up to date"),
+            Some("Check again".into()),
+        ),
+        State::Checking => ("Checking…".into(), None),
+        State::Available(v) => (String::new(), Some(format!("Update to {v}"))),
+        State::Downloading(..) | State::Verifying => ("Updating…".into(), None),
+        State::Ready(v) => (String::new(), Some(format!("Restart for {v}"))),
+        State::Failed(why) => (why.clone(), Some("Check again".into())),
+    }
+}
+
+/// The row above the servers: a line, and a button when there is something to do.
+fn update_row(nav: &Rc<Nav>) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    let line = note("");
+    let button = text_button("");
+    row.append(&line);
+    row.append(&button);
+    let updater = nav.shared.updater.clone();
+    button.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| match nav.shared.updater.state() {
+            State::Available(_) | State::Ready(_) => update_screen(&nav),
+            _ => {
+                let u = nav.shared.updater.clone();
+                glib::spawn_future_local(async move { u.check(true).await });
+            }
+        }
+    ));
+    let (line, button, current) = (
+        line.downgrade(),
+        button.downgrade(),
+        updater.current().to_owned(),
+    );
+    updater.subscribe(move |state| {
+        let (Some(line), Some(button)) = (line.upgrade(), button.upgrade()) else {
+            return false;
+        };
+        let (text, label) = update_row_text(state, &current);
+        line.set_label(&text);
+        line.set_visible(!text.is_empty());
+        match label {
+            Some(l) => {
+                button.set_label(&l);
+                button.set_visible(true);
+            }
+            None => button.set_visible(false),
+        }
+        true
+    });
+    row
+}
+
+/// Progress, cancel with `back`, and `Restart now` or `Later` once the new file is in place.
+fn update_screen(nav: &Rc<Nav>) {
+    let page = page_box();
+    page.append(&title("Updating Jellybean"));
+    let status = note("");
+    let bar = gtk::ProgressBar::new();
+    let restart = text_button("Restart now");
+    let later = text_button("Later");
+    page.append(&status);
+    page.append(&bar);
+    page.append(&restart);
+    page.append(&later);
+    restart.set_visible(false);
+    later.set_visible(false);
+    nav.push(
+        &page,
+        vec![("Select", "accept"), ("Back", "back")],
+        Vec::new(),
+        None,
+    );
+
+    let updater = nav.shared.updater.clone();
+    restart.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        #[weak]
+        status,
+        move |_| match nav.shared.updater.restart() {
+            Ok(()) => {
+                if let Some(app) = nav.window().and_then(|w| w.application()) {
+                    app.quit();
+                }
+            }
+            Err(e) => status.set_label(&format!("Could not restart: {e}")),
+        }
+    ));
+    later.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| nav.back()
+    ));
+    let (status_w, bar_w, restart_w, later_w) = (
+        status.downgrade(),
+        bar.downgrade(),
+        restart.downgrade(),
+        later.downgrade(),
+    );
+    updater.subscribe(move |state| {
+        let (Some(status), Some(bar), Some(restart), Some(later)) =
+            (status_w.upgrade(), bar_w.upgrade(), restart_w.upgrade(), later_w.upgrade())
+        else {
+            return false;
+        };
+        let ready = matches!(state, State::Ready(_));
+        restart.set_visible(ready);
+        later.set_visible(ready);
+        match state {
+            State::Downloading(done, total) if *total > 0 => {
+                bar.set_fraction(*done as f64 / *total as f64);
+                status.set_label(&format!("Downloading… {} of {} MB", done >> 20, total >> 20));
+            }
+            State::Downloading(..) => status.set_label("Starting…"),
+            State::Verifying => {
+                bar.set_fraction(1.0);
+                status.set_label("Checking the download…");
+            }
+            State::Ready(v) => {
+                bar.set_fraction(1.0);
+                status.set_label(&format!(
+                    "Jellybean {v} is ready. If Steam shows Jellybean as closed after the restart, open it again from the library."
+                ));
+                restart.grab_focus();
+            }
+            State::Failed(why) => status.set_label(why),
+            _ => {}
+        }
+        !matches!(state, State::Failed(_))
+    });
+    if matches!(updater.state(), State::Available(_)) {
+        // The task belongs to this screen: `back` aborts it, which cancels the download.
+        nav.spawn(async move { updater.update().await });
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// `UPD-3`: what the row says in each state.
+    #[test]
+    fn update_row_states() {
+        let row = |s| update_row_text(&s, "0.1.0");
+        assert_eq!(
+            row(State::Unsupported),
+            ("Updates come from how you installed it".into(), None)
+        );
+        assert_eq!(
+            row(State::UpToDate),
+            (
+                "Jellybean 0.1.0 is up to date".into(),
+                Some("Check again".into())
+            )
+        );
+        assert_eq!(row(State::Checking), ("Checking…".into(), None));
+        assert_eq!(
+            row(State::Available("0.3.0".into())).1,
+            Some("Update to 0.3.0".into())
+        );
+        assert_eq!(
+            row(State::Ready("0.3.0".into())).1,
+            Some("Restart for 0.3.0".into())
+        );
+        assert_eq!(row(State::Downloading(1, 2)).1, None);
+    }
 }
