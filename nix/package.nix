@@ -5,6 +5,8 @@
   wrapGAppsHook4,
   installShellFiles,
   gtk4,
+  libsoup_3,
+  glib-networking,
 }:
 let
   manifest = (lib.importTOML ../Cargo.toml).package;
@@ -30,7 +32,11 @@ rustPlatform.buildRustPackage {
     wrapGAppsHook4
     installShellFiles
   ];
-  buildInputs = [ gtk4 ];
+  buildInputs = [
+    gtk4
+    libsoup_3
+    glib-networking
+  ];
 
   postInstall = ''
     install -Dm644 data/io.github.DisposableSoftware.Jellybean.desktop -t $out/share/applications

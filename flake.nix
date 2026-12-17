@@ -25,6 +25,9 @@
             rustfmt
             rust-analyzer
           ];
+          shellHook = ''
+            export GIO_EXTRA_MODULES=${pkgs.glib-networking}/lib/gio/modules
+          '';
         };
       });
 
