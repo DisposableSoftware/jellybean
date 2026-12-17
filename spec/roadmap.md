@@ -10,7 +10,7 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 6. `LOOK-8`: selection contrast test.
 7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
-9. Input: `KEY-6` to `KEY-11`, `WIN-6` (navigation, playback and remote bindings, the Steam Input layout, always-visible focus, the hint bar). Sign-in and the rest of `PROD-6` follow in their own `/feature` runs.
+9. `KEY-10`: the Steam Input layout. Sign-in and the rest of `PROD-6` follow in their own `/feature` runs.
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 
@@ -18,4 +18,7 @@ These bring the template in line with the [style guide](https://github.com/Dispo
 
 Built requirements that are not fully verified. Clear these before starting new planned work.
 
-None.
+- `KEY-7`: wait for the app menu and the first screen with options.
+- `KEY-8`: wait for the player screen.
+- `KEY-9`: try a CEC remote on a Steam Machine (`wev` for the key names).
+

@@ -24,7 +24,6 @@ fn main() -> glib::ExitCode {
             .activate(|app: &gtk::Application, _, _| app.quit())
             .build();
         app.add_action_entries([quit]);
-        keys::apply(app);
     });
     app.connect_activate(window::open);
 

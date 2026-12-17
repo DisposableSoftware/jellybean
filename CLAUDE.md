@@ -46,8 +46,8 @@ Keep this table current: one line per module, with the spec IDs it implements.
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31
 src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CONF KEY-2
-src/keys.rs        keys::BINDINGS, overrides, accelerators                   KEY
-src/window.rs      the main window and its win.* actions                     WIN
+src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, hint labels   KEY, WIN-6
+src/window.rs      the main window, hint bar, navigation actions             WIN, KEY-6
 src/spec_tests.rs  spec ↔ code conformance tests
 scripts/manual/    UI checks (lib.sh helpers; headless.sh runs one in a headless sway)
 scripts/release-check.sh  recommended version bump since the last v* tag (spec delta)
