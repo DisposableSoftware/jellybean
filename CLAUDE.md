@@ -65,6 +65,13 @@ data/              desktop entry, metainfo, icon, config.example.ini +
                    jellybean.1 (man page, checked by spec_tests)                  INT-32
 nix/appimage.nix     the AppImage: closure + Mesa + patched AppRun (PKG-1 to PKG-6)
 scripts/build-appimage.sh  nix build .#appimage into dist/
+scripts/install-steamos.sh  the SteamOS one-command installer (curl | bash), ported from Anchorage's  PKG-8 to PKG-14
+scripts/release-assets.sh  stages dist/vX.Y.Z/ for a release                    PKG-7
+scripts/render-steam-art.sh  draws data/steam/ from tools/steam-art (--check)     PKG-12
+tools/steam-art/   generate.py (the icon and Steam art), shell.nix, fonts/ (Inter)       PKG-12
+tools/steam-input/ generate.sh writes data/steam-input/jellybean_<type>.vdf         PKG-13
+src/art_tests.rs, src/layout_tests.rs   the art and the Steam Input layouts, key by key   PKG-12 PKG-13
+scripts/manual/steam-install.sh  the installer against fake Steam, GitHub and Steam folders (steam-install/)  PKG-8 to PKG-14
 nix/               package.nix, nixos-module.nix, hm-module.nix              INT-2x
 spec/              the specification
 ```

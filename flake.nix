@@ -70,6 +70,27 @@
             touch $out
           '';
         }
+        # PKG-8 to PKG-14: the SteamOS installer against fake Steam folders, a fake Steam
+        # client and a fake GitHub on 127.0.0.1. The installer refuses anything but x86_64.
+        // nixpkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+          steam-install =
+            pkgs.runCommand "jellybean-steam-install"
+              {
+                nativeBuildInputs = with pkgs; [
+                  (python3.withPackages (ps: [ ps.vdf ]))
+                  shellcheck
+                  curl
+                  desktop-file-utils
+                  util-linux
+                ];
+              }
+              ''
+                cp -r ${./scripts} scripts && cp -r ${./data} data
+                chmod -R u+w scripts data
+                bash scripts/manual/steam-install.sh
+                touch $out
+              '';
+        }
       );
 
       formatter = forAll (pkgs: pkgs.nixfmt);

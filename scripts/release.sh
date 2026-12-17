@@ -53,6 +53,18 @@ $changes
 
 ## Install
 
+On SteamOS, in Desktop Mode, leave Steam open (the controller only works as a mouse and keyboard while it runs), open Konsole and run:
+
+\`\`\`sh
+curl -fsSL https://github.com/DisposableSoftware/jellybean/releases/latest/download/install-steamos.sh | bash
+\`\`\`
+
+It installs the latest AppImage as \`~/Applications/Jellybean.AppImage\` (checked against \`SHA256SUMS\`), adds a desktop entry, adds Jellybean to Steam with its artwork, and puts the Steam Input layout where Steam lists it. Steam closes for a few seconds while the shortcut is added and starts again by itself (5 second countdown first, Ctrl+C cancels; \`--no-steam-restart\` stops with instructions instead). Read [the script](https://github.com/DisposableSoftware/jellybean/blob/v$new/scripts/install-steamos.sh) before you run it. To install exactly this version, run this release's copy: \`curl -fsSL https://github.com/DisposableSoftware/jellybean/releases/download/v$new/install-steamos.sh | bash\`. To remove it again, add \`-s -- --uninstall\` after \`bash\`.
+
+Then pick the layout once: in Steam, open Jellybean's Controller settings, choose Templates, and select Jellybean. It maps the D-pad, A, B, Y, Start and the shoulder buttons to the keys the app listens for.
+
+On any other x86_64 Linux, download \`Jellybean-$new-x86_64.AppImage\` from this release, check it with \`sha256sum -c --ignore-missing SHA256SUMS\`, make it executable and add it to Steam as a non-Steam game. With Nix:
+
 \`\`\`sh
 nix run github:DisposableSoftware/jellybean/v$new
 \`\`\`

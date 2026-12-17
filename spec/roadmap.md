@@ -10,7 +10,7 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 6. `LOOK-8`: selection contrast test.
 7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
-9. Packaging for the Steam Machine, in this order: (done: `PKG-3`, `PKG-4`, `PKG-5`, `PKG-6`, `PKG-12`; `PKG-1` and `PKG-2` wait for hardware, see the backlog) `PKG-7` (release assets); `PKG-8`, `PKG-9`, `PKG-10`, `PKG-14`, `PKG-11` (the installer); `PKG-13` with `KEY-10` (the Steam Input layout). Browsing and playback (the rest of `PROD-6`) follow in their own `/feature` runs.
+9. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 
@@ -26,4 +26,6 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `ACCT-18`: the Steam+X keyboard chord in Game Mode on a Deck.
 - `INT-44`: a successful https session.
 - `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
+- `PKG-7`, `PKG-11`: cut the first release and check that the assets attach and `releases/latest/download/install-steamos.sh` answers.
+- `PKG-8`, `PKG-13`, `PKG-14`, `KEY-10`: run the installer on a Deck against a real Steam (the shortcut and art show, Steam closes and restarts, the layout is listed and each button reaches its key).
 
