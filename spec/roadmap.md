@@ -26,7 +26,6 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `ACCT-18`: the Steam+X keyboard chord in Game Mode on a Deck.
 - `INT-44`: a successful https session.
 - `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
-- `PKG-7`, `PKG-11`: cut the first release and check that the assets attach and `releases/latest/download/install-steamos.sh` answers.
 - `PKG-8`, `PKG-13`, `PKG-14`, `KEY-10`: run the installer on a Deck against a real Steam (the shortcut and art show, Steam closes and restarts, the layout is listed and each button reaches its key).
 - `UPD-7`: add a step to `scripts/manual/steam-install.sh`: a rerun of the installer after the app swapped its own AppImage is `already installed`.
 - `UPD-8`: restart through Steam on a Steam Machine (Steam keeps tracking the new copy).
