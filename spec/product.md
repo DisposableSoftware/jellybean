@@ -25,11 +25,14 @@ The shared look, feel and wording of DisposableSoftware apps is described in the
 - Not a Jellyfin admin tool: no library, user or server management.
 - No downloads or offline playback, no Live TV or DVR, and no music playback in the first version.
 - No pointer-first UI: a mouse works, but nothing needs one.
+- No way to accept a certificate that does not verify, and no proxy settings beyond the system's.
+- One session per server, no profile switching inside a server.
 - No libadwaita. It fights custom theming and transparency.
 
 ## Stack constraints
 
 - Rust and gtk4-rs (`gtk4` 0.11 with feature `gnome_49`).
 - Use GIO/GLib for anything they provide (XDG dirs, MIME, files, D-Bus) rather than reimplementing it or adding a crate.
+- HTTP is libsoup 3 through the `soup3` crate and JSON is `serde_json`; no other HTTP client or async runtime.
 - Ask before adding a crate.
 - File I/O is async through GIO. The main loop never blocks on I/O.

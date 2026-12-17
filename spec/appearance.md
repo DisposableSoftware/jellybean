@@ -16,6 +16,6 @@
 ## Implementation notes
 
 - The [style guide](https://github.com/DisposableSoftware/style-guide) describes the shared look; this file wins on conflict. Catppuccin belongs to the Catppuccin community (https://catppuccin.com).
-- Apps made from this template copy the theme module, palette files and `style.css` once they land here. The template's `style.css` stays generic: it styles only the window and its greeting.
+- Apps made from this template copy the theme module, palette files and `style.css` once they land here. The template's `style.css` stays generic: it styles only the window and its screens.
 
 - At scale 1, GTK's default font rendering leaves 1px strokes in small text faint. If that matters, set `gtk-font-rendering` to manual with hinted metrics only when every monitor has scale 1 (see Junk Drawer's `theme::set_font_rendering`).
