@@ -7,7 +7,7 @@
 | `KEY-1` | Every user-facing action has a binding name, and its defaults are listed in the table below. | done | `spec_tests::keybindings_match_spec` |
 | `KEY-2` | Users override a binding in the `[keybindings]` group of `$XDG_CONFIG_HOME/jellybean/keybindings.ini`, writing `name = accel;accel`. An empty value unbinds it. A binding that isn't listed keeps its defaults. | done | `config::tests::reads_settings_and_keybindings_from_their_files`, `keys::tests::accelerators` |
 | `KEY-3` | Unknown binding names and accelerators that can't be parsed are warned about on stderr and skipped. They never crash the app. | done | `keys::tests::accelerators` (a bad accelerator is dropped) |
-| `KEY-4` | Accelerator syntax is GTK's (`gtk_accelerator_parse`): `<Ctrl>`, `<Shift>`, `<Alt>`, `<Super>` plus a GDK key name. | done | `keys::tests::accelerators` |
+| `KEY-4` | Accelerator syntax is GTK's (`gtk_accelerator_parse`): `<Ctrl>`, `<Shift>`, `<Alt>`, `<Super>` plus a GDK key name. A key GDK has no name for (a CEC remote's Select, Exit and Options keys) is written as a hexadecimal keyval, such as `0x10081160`, with no modifiers. | planned | `keys::tests::accelerators` (names and keyvals parse) |
 | `KEY-5` | A `show-help` binding, default `?`, shows the shortcut overlay (`WIN-5`). Style guide: interaction.md, "Keybindings". | planned | `spec_tests::keybindings_match_spec`; manual |
 | `KEY-6` | Every screen can be used with six navigation bindings: `up`, `down`, `left` and `right` move focus to the nearest item in that direction, `accept` activates the focused item, and `back` returns to the previous screen. On the first screen `back` asks `Quit Jellybean?` with `Quit` and `Stay`, focus on `Stay`. | planned | `keys::tests` (each action is bound, and `back` on the first screen asks); manual (screenshot, headless) |
 | `KEY-7` | Two more bindings serve every screen: `menu` opens the app menu, and `options` opens the options for the focused item (for a title: audio, subtitles and mark watched). A screen without options ignores `options`. | planned | `spec_tests::keybindings_match_spec`; manual (screenshot, headless) |
@@ -27,22 +27,22 @@
 | `down` | `win.focus-down` | `Down` |
 | `left` | `win.focus-left` | `Left` |
 | `right` | `win.focus-right` | `Right` |
-| `accept` | `win.accept` | `Return`, `KP_Enter`, `XF86Ok` |
-| `back` | `win.back` | `Escape`, `BackSpace`, `XF86Exit` |
-| `menu` | `win.menu` | `F10`, `XF86MenuKB` |
-| `options` | `win.options` | `o`, `XF86ContextMenu` |
-| `play-pause` | `win.play-pause` | `space`, `XF86AudioPlay`, `XF86AudioPause` |
-| `seek-back` | `win.seek-back` | `<Ctrl>Left`, `XF86AudioRewind` |
-| `seek-forward` | `win.seek-forward` | `<Ctrl>Right`, `XF86AudioForward` |
-| `next` | `win.next` | `<Shift>n`, `XF86AudioNext` |
-| `previous` | `win.previous` | `<Shift>p`, `XF86AudioPrev` |
+| `accept` | `win.accept` | `Return`, `KP_Enter`, `0x10081160` |
+| `back` | `win.back` | `Escape`, `BackSpace`, `0x100810ae` |
+| `menu` | `win.menu` | `F10`, `MenuKB` |
+| `options` | `win.options` | `o`, `0x100811b6` |
+| `play-pause` | `win.play-pause` | `space`, `AudioPlay`, `AudioPause` |
+| `seek-back` | `win.seek-back` | `<Ctrl>Left`, `AudioRewind` |
+| `seek-forward` | `win.seek-forward` | `<Ctrl>Right`, `AudioForward` |
+| `next` | `win.next` | `<Shift>n`, `AudioNext` |
+| `previous` | `win.previous` | `<Shift>p`, `AudioPrev` |
 | `quit` | `app.quit` | `<Ctrl>q` |
 <!-- spec:keybindings:end -->
 
 ## Implementation notes
 
 - To add a binding, edit the table above, `keys::BINDINGS`, `data/keybindings.example.ini` and the man page's KEY BINDINGS section (`INT-32`). The spec tests fail until they agree.
-- Bindings without Ctrl, Alt or Super (letters, Space, Delete) set with `set_accels_for_action` also fire while typing in a text field. Before adding one, attach those to the window with a capture-phase `ShortcutController` that passes keys through while an `Editable` has focus.
-- **CEC key names are unconfirmed.** The kernel's CEC keymap (`drivers/media/rc/keymaps/rc-cec.c`) turns Select into `KEY_OK`, Exit into `KEY_EXIT`, Contents Menu into `KEY_MENU`, Pause-Play into `KEY_PLAYPAUSE` and Play, Pause and Stop into `KEY_PLAYCD`, `KEY_PAUSECD` and `KEY_STOPCD`. The remote's own Back button usually sends Exit; CEC's `KEY_BACK` is "Backward", not Back. The GDK names in the table (`XF86Ok`, `XF86Exit` and so on) come from the usual xkb evdev mapping and must be checked with `wev` on the Steam Machine before `KEY-9` is `done`. Some TVs also keep or rewrite remote keys (Anynet+, Bravia Sync), so a key that never arrives is a TV setting, not a bug.
+- Every binding runs through one capture-phase `ShortcutController` on the window (`keys::controller`), not `set_accels_for_action`, so a key GTK can't name (`KEY-4`) works the same way. Before the sign-in screen's text fields exist, make it pass keys through while an `Editable` has focus: arrows, space, letters and Shift-letters must type.
+- **CEC keys.** The kernel's CEC keymap (`drivers/media/rc/keymaps/rc-cec.c`) turns Select into `KEY_OK`, Exit into `KEY_EXIT`, Contents Menu into `KEY_MENU`, Pause-Play into `KEY_PLAYPAUSE` and Play, Pause and Stop into `KEY_PLAYCD`, `KEY_PAUSECD` and `KEY_STOPCD`. The remote's own Back button usually sends Exit; CEC's `KEY_BACK` is "Backward", not Back. GDK 4.24 has no name for `KEY_OK`, `KEY_EXIT` and `KEY_CONTEXT_MENU` (keysyms `XF86Ok` `0x10081160`, `XF86Exit` `0x100810ae`, `XF86ContextMenu` `0x100811b6`), and `gtk_accelerator_parse` rejects the name, so the defaults use keyvals (`KEY-4`). The other media keys are `AudioPlay`, `AudioNext` and so on: GDK drops the `XF86` prefix. Nothing here is confirmed on a Steam Machine: check with `wev` before `KEY-9` is `done`. Some TVs keep or rewrite remote keys (Anynet+, Bravia Sync), so a key that never arrives is a TV setting, not a bug.
 - **Playback keys on text screens.** Unmodified letters and `space` fire while typing in a text field (see the note above). `play-pause` and `o` are safe only because the sign-in screen is the one screen with text fields: the capture-phase `ShortcutController` must let an `Editable` keep them.
 - **Steam Input layout (`KEY-10`).** Steam's own controller config format (a `.vdf` template) is read from the user's Steam folder, so the app can ship it but cannot apply it. The README says how to pick it for the non-Steam shortcut. The layout is not yet checked on a Deck.
