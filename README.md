@@ -14,14 +14,15 @@
 - A list of Jellyfin servers: find them on the network, or type an address.
 - Sign in with a Quick Connect code (approve it from another device) or a password.
 - Every screen works with a gamepad or an HDMI-CEC TV remote alone.
-- Browsing and playback are not built yet.
+- Updates itself from GitHub releases.
+- Browsing and playback are not built yet: this is a first build for trying the controls, the
+  Quick Connect sign-in and the SteamOS install on a Steam Machine or a Deck.
 
 ## Install
 
 ### SteamOS (Steam Deck, Steam Machine)
 
-No release has been published yet; this works from the first release on. In Desktop Mode,
-leave Steam open (the controller only works as a mouse and keyboard while Steam runs), open
+In Desktop Mode, leave Steam open (the controller only works as a mouse and keyboard while Steam runs), open
 Konsole and run:
 
 ```sh
@@ -40,7 +41,6 @@ and select Jellybean. It maps the D-pad, A, B, X, Y, Start, the bumpers and the 
 the keys the app listens for. Steam keeps that choice itself, so the installer cannot make it
 for you.
 
-- Once installed, Jellybean updates itself: the server list shows `Update to X.Y.Z` when a newer release exists (checked at start, at most hourly; `[updates] check = false` turns it off). Running the command again also updates.
 - Run the command again to update. `--version X.Y.Z` picks a version, `--dry-run` says what
   would change, `--no-steam-restart` stops with instructions instead of closing Steam, and
   `-s -- --uninstall` after `bash` removes what it added.
@@ -81,6 +81,15 @@ Download `Jellybean-X.Y.Z-x86_64.AppImage` from a release, check it with
 `sha256sum -c --ignore-missing SHA256SUMS`, make it executable and add it to Steam as a
 non-Steam game. The `jellybean_*.vdf` files from the release go in Steam's
 `controller_base/templates/` folder.
+
+## Updating
+
+Once installed from the AppImage, Jellybean checks GitHub when it starts (at most once an hour). When a
+newer release exists the server list shows `Update to X.Y.Z` above the servers: press up to reach
+it and select it. It downloads the new AppImage next to the old one, checks it, swaps it in and offers
+`Restart now`. The old file stays as `Jellybean.AppImage.previous` for a few seconds. Set
+`[updates] check = false` in `config.ini` to stop the check at start. Running the install command
+again also updates, and keeps your Steam shortcut and artwork.
 
 ## Usage
 
