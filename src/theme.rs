@@ -51,6 +51,8 @@ window.jellybean button.tv-focus {{ background: @surface1; }}
 window.jellybean .tv-focus {{ outline: {ow}px solid @mauve; outline-offset: {oo}px; }}
 window.jellybean .poster {{ min-width: {pw}px; min-height: {ph}px; background: @mantle; border-radius: {pr}px; }}
 window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @surface1; }}
+window.jellybean .poster-check {{ background: @mauve; color: @base; border-radius: {pr}px; padding: 0 {cp}px; margin: {cp}px; font-weight: 800; }}
+window.jellybean progressbar.card-progress {{ margin: 0 {cp}px; }}
 window.jellybean .card-title {{ font-size: {small}px; font-weight: 700; }}
 window.jellybean .card-sub {{ font-size: {small}px; color: @subtext0; }}
 window.jellybean entry {{

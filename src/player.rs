@@ -139,6 +139,23 @@ pub fn overlay_visible(paused: bool, since_key: Option<Duration>) -> bool {
     paused || since_key.is_some_and(|d| d < Duration::from_millis(OVERLAY_MS))
 }
 
+/// What the overlay and the error screen call a title: an episode with its series.
+pub fn display_title(item: &Item) -> String {
+    if item.kind == "Episode" && !item.series_name.is_empty() {
+        format!("{}  ·  {}", item.series_name, item.name)
+    } else {
+        item.name.clone()
+    }
+}
+
+/// The episode `step` away from `current` in the series' order, across seasons (`PLAY-8`).
+pub fn neighbour<'a>(episodes: &'a [Item], current: &str, step: i64) -> Option<&'a Item> {
+    let at = episodes.iter().position(|e| e.id == current)? as i64;
+    usize::try_from(at + step)
+        .ok()
+        .and_then(|i| episodes.get(i))
+}
+
 /// The session is asked not to idle only while the video runs (`PLAY-9`).
 pub fn should_inhibit(started: bool, paused: bool, closed: bool) -> bool {
     started && !paused && !closed
@@ -189,8 +206,12 @@ pub struct Player {
     state: gtk::Label,
     picker: RefCell<Option<gtk::ScrolledWindow>>,
     error: RefCell<Option<gtk::Box>>,
-    item: Item,
-    start_seconds: f64,
+    item: RefCell<Item>,
+    start_seconds: Cell<f64>,
+    title: gtk::Label,
+    note: gtk::Label,
+    episodes: RefCell<Option<Vec<Item>>>,
+    switching: Cell<bool>,
     position: Cell<f64>,
     duration: Cell<f64>,
     paused: Cell<bool>,
@@ -287,7 +308,7 @@ pub fn play(
         .has_depth_buffer(false)
         .build();
     let title = gtk::Label::builder()
-        .label(&item.name)
+        .label(display_title(item))
         .halign(gtk::Align::Start)
         .css_classes(["player-title"])
         .build();
@@ -321,7 +342,7 @@ pub fn play(
         .css_classes(["player-overlay"])
         .build();
     for w in [
-        title.upcast_ref::<gtk::Widget>(),
+        title.clone().upcast_ref::<gtk::Widget>(),
         bar.upcast_ref(),
         row.upcast_ref(),
         hints.upcast_ref(),
@@ -333,6 +354,13 @@ pub fn play(
         .css_classes(["player"])
         .build();
     layers.add_overlay(&overlay);
+    let note = gtk::Label::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
+        .visible(false)
+        .css_classes(["player-overlay", "player-note"])
+        .build();
+    layers.add_overlay(&note);
 
     let options = mpv_options_with(&|k| std::env::var(k).ok());
     let options: Vec<(&str, &str)> = options
@@ -342,7 +370,7 @@ pub fn play(
     let mpv = match Mpv::new(&options) {
         Ok(m) => m,
         Err(e) => {
-            layers.add_overlay(&error_box(nav, &item.name, &e, None));
+            layers.add_overlay(&error_box(nav, &display_title(item), &e, None));
             nav.push(&layers, Vec::new(), Vec::new(), None);
             return;
         }
@@ -357,8 +385,12 @@ pub fn play(
         state,
         picker: RefCell::new(None),
         error: RefCell::new(None),
-        item: item.clone(),
-        start_seconds,
+        item: RefCell::new(item.clone()),
+        start_seconds: Cell::new(start_seconds),
+        title,
+        note,
+        episodes: RefCell::new(None),
+        switching: Cell::new(false),
         position: Cell::new(0.0),
         duration: Cell::new(0.0),
         paused: Cell::new(false),
@@ -460,12 +492,13 @@ impl Player {
         };
         let client = &self.nav.shared.client;
         let ticks = (start_seconds * TICKS) as i64;
+        let item_id = self.item.borrow().id.clone();
         let info = client
             .playback_info(
                 &self.server.address,
                 &session.token,
                 &session.user_id,
-                &self.item.id,
+                &item_id,
                 ticks,
             )
             .await;
@@ -518,7 +551,12 @@ impl Player {
                 p.retry();
             }
         });
-        let b = error_box(&self.nav, &self.item.name, reason, Some(retry));
+        let b = error_box(
+            &self.nav,
+            &display_title(&self.item.borrow()),
+            reason,
+            Some(retry),
+        );
         self.layers.add_overlay(&b);
         *self.error.borrow_mut() = Some(b);
     }
@@ -530,7 +568,7 @@ impl Player {
         let from = if self.position.get() >= RESUME_MIN_SECONDS {
             self.position.get()
         } else {
-            self.start_seconds
+            self.start_seconds.get()
         };
         *self.info.borrow_mut() = None;
         let me = self.clone();
@@ -557,7 +595,7 @@ impl Player {
                 }
                 Event::EndFile(EndReason::Eof) => {
                     self.ended.set(true);
-                    self.nav.back();
+                    self.go(1, true);
                 }
                 Event::EndFile(EndReason::Error(code)) => {
                     self.fail(&mpv_failure_reason(code));
@@ -845,6 +883,86 @@ impl Player {
         }
     }
 
+    /// The episode `step` away, with the series' list read once (`PLAY-8`).
+    async fn neighbour_episode(self: &Rc<Self>, step: i64) -> Option<Item> {
+        let current = self.item.borrow().clone();
+        let series = current
+            .series_id
+            .clone()
+            .filter(|_| current.kind == "Episode")?;
+        if self.episodes.borrow().is_none() {
+            let session = self.server.session.clone()?;
+            let list = self
+                .nav
+                .shared
+                .client
+                .episodes(
+                    &self.server.address,
+                    &session.token,
+                    &session.user_id,
+                    &series,
+                    None,
+                )
+                .await
+                .ok()?;
+            *self.episodes.borrow_mut() = Some(list);
+        }
+        let list = self.episodes.borrow();
+        neighbour(list.as_deref()?, &current.id, step).cloned()
+    }
+
+    /// `next`, `previous` and the end of an episode (`PLAY-8`): the neighbouring episode
+    /// plays at once; at the end of the series, or for anything that is not an episode,
+    /// the key does nothing and the end of the file closes the player.
+    fn go(self: &Rc<Self>, step: i64, at_end: bool) {
+        if self.switching.replace(true) {
+            return;
+        }
+        let me = self.clone();
+        self.nav.spawn_on_top(async move {
+            match me.neighbour_episode(step).await {
+                Some(next) => me.switch_to(next, at_end),
+                None if at_end => me.nav.back(),
+                None => {}
+            }
+            me.switching.set(false);
+        });
+    }
+
+    fn switch_to(self: &Rc<Self>, next: Item, announce: bool) {
+        if self.started.replace(false) {
+            let position = if self.ended.get() {
+                self.duration.get()
+            } else {
+                self.position.get()
+            };
+            if let Some(report) = self.report_for(false, position) {
+                self.send_stopped(report, None);
+            }
+        }
+        self.update_inhibit();
+        self.close_picker();
+        self.ended.set(false);
+        self.position.set(0.0);
+        self.duration.set(0.0);
+        *self.info.borrow_mut() = None;
+        let from = start_position(&next);
+        self.start_seconds.set(from);
+        self.title.set_label(&display_title(&next));
+        if announce {
+            self.note.set_label(&format!("Next: {}", next.name));
+            self.note.set_visible(true);
+            let note = self.note.clone();
+            glib::timeout_add_local_once(Duration::from_secs(2), move || note.set_visible(false));
+        }
+        *self.item.borrow_mut() = next;
+        self.show_overlay();
+        let me = self.clone();
+        self.nav.spawn_on_top(async move {
+            me.start(from).await;
+        });
+    }
+
     fn show_overlay(&self) {
         self.last_key.set(Some(Instant::now()));
         self.refresh_overlay();
@@ -911,7 +1029,14 @@ impl Player {
                 self.report(ReportKind::Progress);
                 true
             }
-            Action::Next | Action::Previous => true,
+            Action::Next => {
+                self.go(1, false);
+                true
+            }
+            Action::Previous => {
+                self.go(-1, false);
+                true
+            }
         }
     }
 }
@@ -1084,6 +1209,40 @@ mod screen_tests {
         ] {
             assert!(!dispatch(a), "{a:?}");
         }
+    }
+
+    #[test]
+    fn the_neighbouring_episode_crosses_seasons_and_stops_at_the_ends() {
+        let ep = |id: &str| Item {
+            id: id.into(),
+            kind: "Episode".into(),
+            ..Item::default()
+        };
+        let list = vec![ep("a"), ep("b"), ep("c")];
+        assert_eq!(neighbour(&list, "a", 1).map(|e| e.id.as_str()), Some("b"));
+        assert_eq!(neighbour(&list, "c", -1).map(|e| e.id.as_str()), Some("b"));
+        assert!(
+            neighbour(&list, "a", -1).is_none(),
+            "the first has no previous"
+        );
+        assert!(neighbour(&list, "c", 1).is_none(), "the last has no next");
+        assert!(neighbour(&list, "zz", 1).is_none(), "not in the list");
+    }
+
+    #[test]
+    fn an_episode_is_shown_with_its_series() {
+        let e = Item {
+            kind: "Episode".into(),
+            series_name: "Show".into(),
+            name: "Pilot".into(),
+            ..Item::default()
+        };
+        assert_eq!(display_title(&e), "Show  ·  Pilot");
+        let m = Item {
+            name: "Alien".into(),
+            ..Item::default()
+        };
+        assert_eq!(display_title(&m), "Alien");
     }
 
     #[test]

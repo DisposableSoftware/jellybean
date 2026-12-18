@@ -300,6 +300,65 @@ impl Client {
         Ok((items, more))
     }
 
+    /// `GET /Shows/{id}/Seasons` (`BRW-8`).
+    pub async fn seasons(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        series_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Shows/{}/Seasons?userId={}",
+            escape(series_id),
+            escape(user_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Shows/{id}/Episodes` (`BRW-8`, `PLAY-8`): one season's, or with no season all of
+    /// the series', in order across seasons.
+    pub async fn episodes(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        series_id: &str,
+        season_id: Option<&str>,
+    ) -> Result<Vec<Item>, Error> {
+        let mut path = format!(
+            "/Shows/{}/Episodes?userId={}&fields=Overview",
+            escape(series_id),
+            escape(user_id)
+        );
+        if let Some(season) = season_id {
+            path.push_str(&format!("&seasonId={}", escape(season)));
+        }
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `POST` or `DELETE /UserPlayedItems/{id}` (`BRW-9`).
+    pub async fn set_played(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+        played: bool,
+    ) -> Result<(), Error> {
+        let path = format!("/UserPlayedItems/{}?userId={}", escape(id), escape(user_id));
+        let method = if played { "POST" } else { "DELETE" };
+        self.request(method, address, &path, Some(token), None)
+            .await
+            .map(|_| ())
+    }
+
     /// `GET /Items?ids=` (`BRW-7`): one item as it is now, with its user data.
     pub async fn item(
         &self,

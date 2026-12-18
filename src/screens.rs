@@ -197,6 +197,12 @@ impl Nav {
         }
     }
 
+    /// Removes the screen on top without showing the one below: a screen that is replaced
+    /// at once by another (`BRW-8`).
+    pub(crate) fn drop_top(&self) {
+        self.pop_one();
+    }
+
     fn pop_one(&self) {
         let Some(page) = self.pages.borrow_mut().pop() else {
             return;

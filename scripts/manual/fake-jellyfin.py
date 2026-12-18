@@ -7,7 +7,7 @@ pending until DIR/approve exists. The password sign-in takes jellyfan / secret. 
 Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
-byte ranges (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
+byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
 import http.server, json, os, re, struct, sys, zlib
 
@@ -20,6 +20,22 @@ TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942
           ("Jaws", 1975, 124), ("Kes", 1969, 110), ("Leon", 1994, 110),
           ("Metropolis", 1927, 150), ("Nosferatu", 1922, 94), ("Oldboy", 2003, 120),
           ("Parasite", 2019, 132), ("Quiz Show", 1994, 133), ("Ran", 1985, 160)]
+SERIES = {"s1": ("Severance", [("sea11", "Season 1", [("e11", "Good News", 1), ("e12", "Half Loop", 2), ("e13", "In Perpetuity", 3)]),
+                                      ("sea12", "Season 2", [("e21", "Hello Ms Cobel", 1), ("e22", "Goodbye Mrs Selvig", 2)])]),
+          "s2": ("Tracker", [("sea21", "Season 1", [("e31", "Pilot", 1), ("e32", "Second", 2)])])}
+
+
+def episode(sid, n_season, e):
+    series, seasons = SERIES[sid]
+    ep = item(e[0], e[1], mins=2, kind="Episode")
+    ep.update({"SeriesId": sid, "SeriesName": series, "ParentIndexNumber": n_season, "IndexNumber": e[2]})
+    return ep
+
+
+def all_episodes(sid):
+    return [episode(sid, n + 1, e) for n, (_, _, eps) in enumerate(SERIES[sid][1]) for e in eps]
+
+
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
 
@@ -38,8 +54,8 @@ def png(r, g, b, w=200, h=300):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def item(i, name, year=None, mins=None, folder=False, poster=True):
-    d = {"Id": i, "Name": name, "IsFolder": folder,
+def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie"):
+    d = {"Id": i, "Name": name, "IsFolder": folder, "Type": kind,
          "Overview": ("A film, " + name + ", told in a few sentences so the page has something to show. ") * 3}
     if year:
         d["ProductionYear"] = year
@@ -48,7 +64,9 @@ def item(i, name, year=None, mins=None, folder=False, poster=True):
     if poster:
         d["ImageTags"] = {"Primary": "tag"}
     pos = os.path.join(d_dir, "pos-" + i)
-    if os.path.exists(pos):
+    if os.path.exists(os.path.join(d_dir, "played-" + i)):
+        d["UserData"] = {"PlaybackPositionTicks": 0, "Played": True}
+    elif os.path.exists(pos):
         ticks = int(open(pos).read())
         d["UserData"] = {"PlaybackPositionTicks": 0 if ticks > 0.9 * (mins or 1) * 600_000_000 else ticks,
                          "Played": ticks > 0.9 * (mins or 1) * 600_000_000}
@@ -139,12 +157,42 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.reply(500)
             elif "ids=" in self.path:
                 i = self.path.split("ids=")[1].split("&")[0]
-                n = int(i[1:])
-                t, y, m = TITLES[n]
-                self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
+                found = [e for sid in SERIES for e in all_episodes(sid) if e["Id"] == i]
+                if found:
+                    self.reply(200, {"Items": found, "TotalRecordCount": 1})
+                elif i in SERIES:
+                    self.reply(200, {"Items": [item(i, SERIES[i][0], folder=True, kind="Series")], "TotalRecordCount": 1})
+                else:
+                    t, y, m = TITLES[int(i[1:])]
+                    self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
+                items += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items()]
                 self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
+        elif p.startswith("/Shows/") and p.endswith("/Seasons"):
+            sid = p.split("/")[2]
+            seasons = [dict(item(sid_, name, folder=True, kind="Season"), IndexNumber=n + 1)
+                       for n, (sid_, name, _) in enumerate(SERIES[sid][1])]
+            self.reply(200, {"Items": seasons, "TotalRecordCount": len(seasons)})
+        elif p.startswith("/Shows/") and p.endswith("/Episodes"):
+            sid = p.split("/")[2]
+            eps = all_episodes(sid)
+            if "seasonId=" in self.path:
+                want = self.path.split("seasonId=")[1].split("&")[0]
+                ids = [e[0] for sid_, _, es in SERIES[sid][1] if sid_ == want for e in es]
+                eps = [e for e in eps if e["Id"] in ids]
+            self.reply(200, {"Items": eps, "TotalRecordCount": len(eps)})
+        elif p.startswith("/UserPlayedItems/"):
+            i = p.split("/")[2]
+            flag = os.path.join(d, "played-" + i)
+            if os.path.exists(os.path.join(d, "fail-played")):
+                self.reply(500)
+                return
+            if self.command == "POST":
+                open(flag, "w").close()
+            elif os.path.exists(flag):
+                os.remove(flag)
+            self.reply(200, {})
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
             body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100)
@@ -180,7 +228,7 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.reply(404)
 
-    do_GET = do_POST = handle_any
+    do_GET = do_POST = do_DELETE = handle_any
 
     def log_message(self, *a):
         pass

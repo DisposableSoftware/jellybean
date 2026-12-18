@@ -4,7 +4,7 @@ use crate::accounts::Server;
 use crate::jellyfin::{Error, Item, LIBRARY_LIMIT};
 use crate::player;
 use crate::screens::{self, Nav};
-use gtk::{gdk, glib, prelude::*};
+use gtk::{gdk, gio, glib, prelude::*};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -17,6 +17,18 @@ const HINTS: [(&str, &str); 2] = [("Select", "accept"), ("Back", "back")];
 
 /// The words on a card: title, year, and the letter shown until the poster arrives (`BRW-3`).
 pub fn card_text(item: &Item) -> (String, String, String) {
+    if item.kind == "Episode" {
+        let title = match item.episode {
+            Some(n) => format!("E{n} · {}", item.name),
+            None => item.name.clone(),
+        };
+        let letter = item
+            .name
+            .chars()
+            .next()
+            .map(|c| c.to_uppercase().to_string());
+        return (title, String::new(), letter.unwrap_or_default());
+    }
     let year = item.year.map(|y| y.to_string()).unwrap_or_default();
     let letter = item
         .name
@@ -25,6 +37,14 @@ pub fn card_text(item: &Item) -> (String, String, String) {
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_default();
     (item.name.clone(), year, letter)
+}
+
+/// How far through a title the user is, for the bar on a card (`BRW-8`); nothing for a
+/// watched title or one not started.
+pub fn watched_fraction(item: &Item) -> Option<f64> {
+    let total = item.minutes.filter(|m| *m > 0)? as f64 * 600_000_000.0;
+    let f = item.position_ticks as f64 / total;
+    (!item.played && f > 0.0).then_some(f.min(1.0))
 }
 
 /// `1979  ·  1 h 59 min  ·  Watched`, or nothing (`BRW-4`, `BRW-7`).
@@ -116,8 +136,26 @@ impl Ctx {
             .build();
         let overlay = gtk::Overlay::builder().child(&picture).build();
         overlay.add_overlay(&initial);
+        if item.played {
+            overlay.add_overlay(
+                &gtk::Label::builder()
+                    .label("✓")
+                    .halign(gtk::Align::End)
+                    .valign(gtk::Align::Start)
+                    .css_classes(["poster-check"])
+                    .build(),
+            );
+        }
         let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
         col.append(&overlay);
+        if let Some(f) = watched_fraction(item) {
+            col.append(
+                &gtk::ProgressBar::builder()
+                    .fraction(f)
+                    .css_classes(["card-progress"])
+                    .build(),
+            );
+        }
         col.append(
             &gtk::Label::builder()
                 .label(title)
@@ -357,7 +395,16 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
 
 fn open_item_card(c: &Rc<Ctx>, item: &Item) -> gtk::Button {
     let (ctx, it) = (c.clone(), item.clone());
-    c.card(item, move || item_page(&ctx, &it))
+    c.card(item, move || open_item(&ctx, &it))
+}
+
+/// A series opens its seasons (`BRW-8`); anything else its page (`BRW-4`).
+fn open_item(ctx: &Rc<Ctx>, item: &Item) {
+    if item.kind == "Series" {
+        series_page(ctx, item);
+    } else {
+        item_page(ctx, item);
+    }
 }
 
 fn library_card(c: &Rc<Ctx>, lib: &Item) -> gtk::Button {
@@ -474,6 +521,180 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     load();
 }
 
+type OpenFn = Rc<dyn Fn(&Rc<Ctx>, &Item)>;
+type Fetch = Rc<
+    dyn Fn(
+        Rc<Ctx>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Item>, Error>>>>,
+>;
+
+/// A screen that loads a list of items and shows them as cards (`BRW-8`): a row, or a grid.
+/// With `lone` set, a list of one item opens that item instead of showing the screen.
+fn list_screen(
+    nav: &Rc<Nav>,
+    server: &Server,
+    title: &str,
+    row_title: Option<&str>,
+    fetch: Fetch,
+    open: OpenFn,
+    lone: bool,
+) {
+    let content = body();
+    content.append(&heading(title, "title-2"));
+    let status = status_label();
+    status.set_label("Loading…");
+    let retry = gtk::Button::builder()
+        .label("Try again")
+        .halign(gtk::Align::Start)
+        .visible(false)
+        .build();
+    let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&status);
+    content.append(&retry);
+    content.append(&shown);
+    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    let ctx = Ctx::new(nav, server);
+    let row_title = row_title.map(str::to_owned);
+    let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[strong]
+        ctx,
+        #[weak]
+        status,
+        #[weak]
+        retry,
+        #[weak]
+        shown,
+        move || {
+            status.set_label("Loading…");
+            status.set_visible(true);
+            retry.set_visible(false);
+            let (ctx, fetch, open, row_title) =
+                (ctx.clone(), fetch.clone(), open.clone(), row_title.clone());
+            ctx.nav.clone().spawn_on_top(glib::clone!(
+                #[weak]
+                status,
+                #[weak]
+                retry,
+                #[weak]
+                shown,
+                async move {
+                    match fetch(ctx.clone()).await {
+                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &status, &retry),
+                        Ok(items) if lone && items.len() == 1 => {
+                            let (ctx, open, only) = (ctx.clone(), open.clone(), items[0].clone());
+                            glib::idle_add_local_once(move || {
+                                ctx.nav.drop_top();
+                                open(&ctx, &only);
+                            });
+                        }
+                        Ok(items) => {
+                            status.set_visible(false);
+                            while let Some(child) = shown.first_child() {
+                                shown.remove(&child);
+                            }
+                            if items.is_empty() {
+                                status.set_label("Nothing here yet");
+                                status.set_visible(true);
+                                return;
+                            }
+                            let cards: Vec<gtk::Button> = items
+                                .iter()
+                                .map(|it| {
+                                    let (c, o, it2) = (ctx.clone(), open.clone(), it.clone());
+                                    ctx.card(it, move || o(&c, &it2))
+                                })
+                                .collect();
+                            if let Some(name) = &row_title {
+                                shown.append(&row(name, &cards));
+                            } else {
+                                let grid = gtk::FlowBox::builder()
+                                    .selection_mode(gtk::SelectionMode::None)
+                                    .homogeneous(true)
+                                    .min_children_per_line(1)
+                                    .max_children_per_line(14)
+                                    .row_spacing(28)
+                                    .column_spacing(24)
+                                    .valign(gtk::Align::Start)
+                                    .build();
+                                for (i, c) in cards.iter().enumerate() {
+                                    grid.append(c);
+                                    if let Some(child) = grid.child_at_index(i as i32) {
+                                        child.set_focusable(false);
+                                    }
+                                }
+                                shown.append(&grid);
+                            }
+                            if let Some(first) = cards.first() {
+                                focus_later(first);
+                            }
+                        }
+                    }
+                }
+            ));
+        }
+    ));
+    retry.connect_clicked({
+        let load = load.clone();
+        move |_| load()
+    });
+    load();
+}
+
+/// A series: its seasons as a row, or straight to its episodes when there is one (`BRW-8`).
+fn series_page(ctx: &Rc<Ctx>, series: &Item) {
+    let sid = series.id.clone();
+    let fetch: Fetch = Rc::new({
+        let sid = sid.clone();
+        move |c: Rc<Ctx>| {
+            let sid = sid.clone();
+            Box::pin(async move {
+                let s = c.server.session.clone().ok_or(Error::Unauthorized)?;
+                c.nav
+                    .shared
+                    .client
+                    .seasons(&c.server.address, &s.token, &s.user_id, &sid)
+                    .await
+            })
+        }
+    });
+    let series_item = series.clone();
+    let open: OpenFn = Rc::new(move |c, season| episodes_page(c, &series_item, season));
+    list_screen(
+        &ctx.nav,
+        &ctx.server,
+        &series.name,
+        Some("Seasons"),
+        fetch,
+        open,
+        true,
+    );
+}
+
+/// A season's episodes as a grid of cards (`BRW-8`).
+fn episodes_page(ctx: &Rc<Ctx>, series: &Item, season: &Item) {
+    let (sid, season_id) = (series.id.clone(), season.id.clone());
+    let fetch: Fetch = Rc::new(move |c: Rc<Ctx>| {
+        let (sid, season_id) = (sid.clone(), season_id.clone());
+        Box::pin(async move {
+            let s = c.server.session.clone().ok_or(Error::Unauthorized)?;
+            c.nav
+                .shared
+                .client
+                .episodes(
+                    &c.server.address,
+                    &s.token,
+                    &s.user_id,
+                    &sid,
+                    Some(&season_id),
+                )
+                .await
+        })
+    });
+    let open: OpenFn = Rc::new(item_page);
+    let title = format!("{}  ·  {}", series.name, season.name);
+    list_screen(&ctx.nav, &ctx.server, &title, None, fetch, open, false);
+}
+
 fn status_text(text: &str) -> gtk::Label {
     let l = status_label();
     l.set_label(text);
@@ -487,20 +708,88 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
     let content = body();
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 48);
     content.append(&row);
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    let info = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    let state = Rc::new(RefCell::new(item.clone()));
+    let options: screens::OptionsFn = Rc::new({
+        let (ctx, info, state) = (ctx.clone(), info.downgrade(), state.clone());
+        move |_| watched_dialog(&ctx, &info, &state)
+    });
+    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), Some(options));
     let ictx = Ctx::new(nav, &ctx.server);
     let side = ictx.card(item, || {});
     side.set_sensitive(false);
     side.set_focusable(false);
     row.append(&side);
-    let info = gtk::Box::new(gtk::Orientation::Vertical, 18);
     row.append(&info);
-    fill_info(ctx, &info, item);
+    fill_info(ctx, &info, item, &state);
+}
+
+/// `options` on a title page: mark it watched or unwatched (`BRW-9`). The page shows the
+/// new state at once; when the server refuses, it goes back and says why.
+fn watched_dialog(ctx: &Rc<Ctx>, info: &glib::WeakRef<gtk::Box>, state: &Rc<RefCell<Item>>) {
+    let Some(window) = ctx.nav.window() else {
+        return;
+    };
+    let item = state.borrow().clone();
+    let now_watched = !item.played;
+    let dialog = gtk::AlertDialog::builder()
+        .message(&item.name)
+        .buttons([
+            "Cancel",
+            if now_watched {
+                "Mark as watched"
+            } else {
+                "Mark as unwatched"
+            },
+        ])
+        .default_button(0)
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    let (ctx, info, state) = (ctx.clone(), info.clone(), state.clone());
+    dialog.choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+        if answer != Ok(1) {
+            return;
+        }
+        let Some(info_box) = info.upgrade() else {
+            return;
+        };
+        let mut after = item.clone();
+        after.played = now_watched;
+        after.position_ticks = 0;
+        fill_info(&ctx, &info_box, &after, &state);
+        glib::spawn_future_local(async move {
+            let Some(s) = ctx.server.session.clone() else {
+                return;
+            };
+            let r = ctx
+                .nav
+                .shared
+                .client
+                .set_played(
+                    &ctx.server.address,
+                    &s.token,
+                    &s.user_id,
+                    &item.id,
+                    now_watched,
+                )
+                .await;
+            if let Err(e) = r {
+                if e == Error::Unauthorized {
+                    screens::session_ended(&ctx.nav, &ctx.server);
+                } else if let Some(info_box) = info.upgrade() {
+                    fill_info(&ctx, &info_box, &item, &state);
+                    info_box.append(&status_text(&e.describe(&ctx.server.name)));
+                }
+            }
+        });
+    });
 }
 
 /// The words and the buttons of a title page (`BRW-4`, `BRW-7`); built again when the
 /// user comes back from the player, so the page shows the new state.
-fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item) {
+fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Item>>) {
+    *state.borrow_mut() = item.clone();
     while let Some(child) = info.first_child() {
         info.remove(&child);
     }
@@ -521,9 +810,14 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item) {
             .build(),
     );
     let reload: Rc<dyn Fn()> = Rc::new({
-        let (ctx, info, id) = (ctx.clone(), info.downgrade(), item.id.clone());
+        let (ctx, info, id, state) = (
+            ctx.clone(),
+            info.downgrade(),
+            item.id.clone(),
+            state.clone(),
+        );
         move || {
-            let (ctx, info, id) = (ctx.clone(), info.clone(), id.clone());
+            let (ctx, info, id, state) = (ctx.clone(), info.clone(), id.clone(), state.clone());
             ctx.nav.clone().spawn_on_top(async move {
                 let Some(session) = ctx.server.session.clone() else {
                     return;
@@ -535,7 +829,7 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item) {
                     .item(&ctx.server.address, &session.token, &session.user_id, &id)
                     .await;
                 if let (Ok(fresh), Some(info)) = (got, info.upgrade()) {
-                    fill_info(&ctx, &info, &fresh);
+                    fill_info(&ctx, &info, &fresh, &state);
                 }
             });
         }
@@ -603,6 +897,50 @@ mod tests {
         );
         assert_eq!(card_text(&item("", None, None)).2, "");
         assert_eq!(POSTER_WORKERS, 4, "four posters at a time");
+    }
+
+    /// `BRW-8`: an episode card reads `E3 · Title`, with a bar for how far the user got.
+    #[test]
+    fn an_episode_card_has_its_number_and_a_progress_bar() {
+        let ep = Item {
+            kind: "Episode".into(),
+            episode: Some(3),
+            minutes: Some(50),
+            position_ticks: 750_000_000 * 20,
+            ..item("Pilot", None, Some(50))
+        };
+        assert_eq!(
+            card_text(&ep),
+            ("E3 · Pilot".into(), String::new(), "P".into())
+        );
+        assert_eq!(watched_fraction(&ep), Some(0.5));
+        let done = Item {
+            played: true,
+            ..ep.clone()
+        };
+        assert_eq!(
+            watched_fraction(&done),
+            None,
+            "a watched episode has a check mark, not a bar"
+        );
+        let fresh = Item {
+            position_ticks: 0,
+            ..ep.clone()
+        };
+        assert_eq!(watched_fraction(&fresh), None);
+        let no_number = Item {
+            episode: None,
+            ..ep
+        };
+        assert_eq!(card_text(&no_number).0, "Pilot");
+        assert_eq!(
+            card_text(&Item {
+                kind: "Season".into(),
+                ..item("Season 2", None, None)
+            })
+            .0,
+            "Season 2"
+        );
     }
 
     /// `BRW-4`: year and run time.

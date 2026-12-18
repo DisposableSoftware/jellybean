@@ -616,3 +616,70 @@ fn an_item_comes_with_its_user_data() {
         Err(Error::Status(404))
     );
 }
+
+#[test]
+fn seasons_and_episodes_come_in_order_and_one_season_can_be_asked_for() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        (
+            "GET /Shows/s1/Seasons?userId=u1",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"a","Name":"Season 1","Type":"Season","IndexNumber":1},{"Id":"b","Name":"Season 2","Type":"Season","IndexNumber":2}]}"#,
+            )],
+        ),
+        (
+            "GET /Shows/s1/Episodes?userId=u1&fields=Overview&seasonId=b",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesId":"s1","ParentIndexNumber":2,"IndexNumber":1,"UserData":{"PlaybackPositionTicks":0,"Played":true}}]}"#,
+            )],
+        ),
+        (
+            "GET /Shows/s1/Episodes?userId=u1&fields=Overview",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"x","Name":"X","Type":"Episode"},{"Id":"e1","Name":"Pilot","Type":"Episode"}]}"#,
+            )],
+        ),
+    ]);
+    let c = Client::new("d");
+    let seasons = run(c.seasons(&f.address, "t", "u1", "s1")).unwrap();
+    assert_eq!(
+        seasons
+            .iter()
+            .map(|s| (s.name.as_str(), s.season))
+            .collect::<Vec<_>>(),
+        [("Season 1", None), ("Season 2", None)],
+        "a season's own number is its IndexNumber, not the parent's"
+    );
+    assert_eq!(seasons[1].episode, Some(2));
+    let eps = run(c.episodes(&f.address, "t", "u1", "s1", Some("b"))).unwrap();
+    assert_eq!(eps.len(), 1);
+    assert_eq!((eps[0].season, eps[0].episode), (Some(2), Some(1)));
+    assert!(eps[0].played);
+    let all = run(c.episodes(&f.address, "t", "u1", "s1", None)).unwrap();
+    assert_eq!(
+        all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["x", "e1"]
+    );
+}
+
+#[test]
+fn watched_and_unwatched_are_a_post_and_a_delete() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        ("POST /UserPlayedItems/it1?userId=u1", &[(200, "{}")]),
+        ("DELETE /UserPlayedItems/it1?userId=u1", &[(200, "{}")]),
+        ("POST /UserPlayedItems/bad", &[(500, "")]),
+    ]);
+    let c = Client::new("d");
+    run(c.set_played(&f.address, "tok", "u1", "it1", true)).unwrap();
+    run(c.set_played(&f.address, "tok", "u1", "it1", false)).unwrap();
+    assert_eq!(f.count("POST /UserPlayedItems/it1"), 1);
+    assert_eq!(f.count("DELETE /UserPlayedItems/it1"), 1);
+    assert_eq!(
+        run(c.set_played(&f.address, "tok", "u1", "bad", true)),
+        Err(Error::Status(500))
+    );
+}
