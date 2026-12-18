@@ -46,9 +46,8 @@ window.jellybean button {{
 }}
 window.jellybean button:hover {{ background: @surface1; }}
 window.jellybean button.card {{ padding: {cp}px; min-height: 0; border-radius: {br}px; }}
-window.jellybean button:focus, window.jellybean button:focus-visible {{
-  outline: {ow}px solid @mauve; outline-offset: {oo}px; background: @surface1;
-}}
+window.jellybean button.tv-focus {{ background: @surface1; }}
+window.jellybean .tv-focus {{ outline: {ow}px solid @mauve; outline-offset: {oo}px; }}
 window.jellybean .poster {{ min-width: {pw}px; min-height: {ph}px; background: @mantle; border-radius: {pr}px; }}
 window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @surface1; }}
 window.jellybean .card-title {{ font-size: {small}px; font-weight: 700; }}
@@ -57,7 +56,6 @@ window.jellybean entry {{
   min-height: {bh}px; padding: 0 {bp}px; border-radius: {br}px; font-size: {body}px;
   background: @surface0; color: @text; border: 2px solid @surface1; box-shadow: none;
 }}
-window.jellybean entry:focus-within {{ outline: {ow}px solid @mauve; outline-offset: {oo}px; }}
 window.jellybean progressbar trough {{ background: @surface0; min-height: {pb}px; border-radius: {pb}px; }}
 window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px; border-radius: {pb}px; }}
 "#,

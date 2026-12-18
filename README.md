@@ -15,8 +15,9 @@
 - Sign in with a Quick Connect code (approve it from another device) or a password.
 - Every screen works with a gamepad or an HDMI-CEC TV remote alone.
 - Updates itself from GitHub releases.
-- Browsing and playback are not built yet: this is a first build for trying the controls, the
-  Quick Connect sign-in and the SteamOS install on a Steam Machine or a Deck.
+- Browse your libraries and Continue Watching as posters; open a title for its details.
+- Playback is not built yet: this is a build for trying the look, the controls, Quick Connect
+  and the SteamOS install on a Steam Machine or a Deck.
 
 ## Install
 

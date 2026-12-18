@@ -94,6 +94,18 @@ impl Client {
         token: Option<&str>,
         body: Option<Value>,
     ) -> Result<Value, Error> {
+        let bytes = self.send(method, address, path, token, body).await?;
+        Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        address: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Result<glib::Bytes, Error> {
         let msg = soup::Message::new(method, &format!("{address}{path}"))
             .map_err(|_| Error::Unreachable)?;
         if let Some(headers) = msg.request_headers() {
@@ -112,7 +124,7 @@ impl Client {
             .await
             .map_err(|e| classify(&e))?;
         match msg.status_code() {
-            200..=299 => Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null)),
+            200..=299 => Ok(bytes),
             401 => Err(Error::Unauthorized),
             code => Err(Error::Status(code)),
         }
@@ -232,6 +244,66 @@ impl Client {
         Self::auth_result(&v)
     }
 
+    /// `GET /UserViews` (`BRW-1`): the libraries.
+    pub async fn views(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!("/UserViews?userId={}", escape(user_id));
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /UserItems/Resume` (`BRW-1`): Continue Watching.
+    pub async fn resume(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/UserItems/Resume?userId={}&limit=20&fields=Overview&mediaTypes=Video",
+            escape(user_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Items` (`BRW-2`): the first `LIBRARY_LIMIT` items of a library, by name, and
+    /// whether there are more.
+    pub async fn library(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        parent_id: &str,
+    ) -> Result<(Vec<Item>, bool), Error> {
+        let path = format!(
+            "/Items?userId={}&parentId={}&recursive=true&includeItemTypes=Movie,Series,BoxSet&sortBy=SortName&limit={LIBRARY_LIMIT}&fields=Overview",
+            escape(user_id),
+            escape(parent_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        let total = v["TotalRecordCount"].as_u64().unwrap_or(0);
+        let items = parse_items(&v);
+        let more = total > items.len() as u64;
+        Ok((items, more))
+    }
+
+    /// `GET /Items/{id}/Images/Primary` (`BRW-3`).
+    pub async fn poster(&self, address: &str, token: &str, id: &str) -> Result<glib::Bytes, Error> {
+        let path = format!("/Items/{}/Images/Primary?maxWidth=400", escape(id));
+        self.send("GET", address, &path, Some(token), None).await
+    }
+
     /// `GET /Users/Me` (`ACCT-12`).
     pub async fn check_session(&self, address: &str, token: &str) -> Result<(), Error> {
         self.request("GET", address, "/Users/Me", Some(token), None)
@@ -245,6 +317,46 @@ impl Client {
             .await
             .map(|_| ())
     }
+}
+
+/// The most items a library screen loads (`BRW-2`).
+pub const LIBRARY_LIMIT: u64 = 200;
+
+fn escape(s: &str) -> String {
+    glib::Uri::escape_string(s, None, false).to_string()
+}
+
+/// What the browse screens need of a Jellyfin item (`BRW-3`, `BRW-4`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub id: String,
+    pub name: String,
+    pub year: Option<i64>,
+    pub overview: String,
+    pub minutes: Option<i64>,
+    pub has_poster: bool,
+    pub is_folder: bool,
+}
+
+fn parse_items(v: &Value) -> Vec<Item> {
+    v["Items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    Some(Item {
+                        id: i["Id"].as_str()?.to_owned(),
+                        name: i["Name"].as_str()?.to_owned(),
+                        year: i["ProductionYear"].as_i64(),
+                        overview: i["Overview"].as_str().unwrap_or_default().to_owned(),
+                        minutes: i["RunTimeTicks"].as_i64().map(|t| t / 600_000_000),
+                        has_poster: i["ImageTags"]["Primary"].as_str().is_some(),
+                        is_folder: i["IsFolder"].as_bool().unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn classify(e: &glib::Error) -> Error {

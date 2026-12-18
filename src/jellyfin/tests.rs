@@ -379,3 +379,80 @@ fn errors_read_well() {
         Error::Timeout
     );
 }
+
+const ITEMS: &str = r#"{"Items":[
+  {"Id":"a1","Name":"Alien","ProductionYear":1979,"Overview":"In space.","RunTimeTicks":71400000000,"ImageTags":{"Primary":"t1"},"IsFolder":false},
+  {"Id":"b2","Name":"Blank","IsFolder":true},
+  {"Name":"No id"}],"TotalRecordCount":250}"#;
+
+#[test]
+fn browsing_reads_libraries_continue_watching_and_a_library() {
+    let s = fake(&[
+        ("GET /UserViews?userId=u%201", &[(200, ITEMS)]),
+        ("GET /UserItems/Resume?userId=u%201", &[(200, ITEMS)]),
+        ("GET /Items?userId=u%201&parentId=p1", &[(200, ITEMS)]),
+    ]);
+    let c = Client::new("d");
+    let views = run(c.views(&s.address, "TOK", "u 1")).unwrap();
+    assert_eq!(views.len(), 2, "an item without an id is skipped");
+    assert_eq!(
+        views[0],
+        Item {
+            id: "a1".into(),
+            name: "Alien".into(),
+            year: Some(1979),
+            overview: "In space.".into(),
+            minutes: Some(119),
+            has_poster: true,
+            is_folder: false
+        }
+    );
+    assert!(!views[1].has_poster && views[1].is_folder && views[1].year.is_none());
+    assert_eq!(run(c.resume(&s.address, "TOK", "u 1")).unwrap().len(), 2);
+    let (items, more) = run(c.library(&s.address, "TOK", "u 1", "p1")).unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(more, "250 in the library, 2 loaded");
+    let reqs = s.reqs.lock().unwrap();
+    assert!(
+        reqs.iter().all(|r| r.auth.ends_with(", Token=\"TOK\"")),
+        "the token is sent"
+    );
+    let lib = reqs
+        .iter()
+        .find(|r| r.line.contains("parentId=p1"))
+        .unwrap();
+    for part in [
+        "recursive=true",
+        "includeItemTypes=Movie,Series,BoxSet",
+        "sortBy=SortName",
+        "limit=200",
+    ] {
+        assert!(lib.line.contains(part), "{part}: {}", lib.line);
+    }
+}
+
+#[test]
+fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
+    let s = fake(&[(
+        "GET /Items/a1/Images/Primary?maxWidth=400",
+        &[(200, "PNGBYTES")],
+    )]);
+    let c = Client::new("d");
+    assert_eq!(
+        &run(c.poster(&s.address, "TOK", "a1")).unwrap()[..],
+        b"PNGBYTES"
+    );
+    let gone = fake(&[("GET /UserViews", &[(401, "")])]);
+    assert_eq!(
+        run(c.views(&gone.address, "TOK", "u")),
+        Err(Error::Unauthorized)
+    );
+    assert_eq!(
+        run(c.poster(&closed_port(), "TOK", "a1")),
+        Err(Error::Unreachable)
+    );
+    assert_eq!(
+        run(c.resume(&closed_port(), "TOK", "u")),
+        Err(Error::Unreachable)
+    );
+}

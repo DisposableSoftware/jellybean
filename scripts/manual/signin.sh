@@ -44,8 +44,9 @@ check "file mode 0600 (ACCT-15)" 600 "$(stat -c %a "$ACC")"
 check "folder mode 0700 (ACCT-15)" 700 "$(stat -c %a "$(dirname "$ACC")")"
 check "the header names the app (ACCT-14)" yes "$(grep -q 'MediaBrowser Client="Jellybean"' "$FAKE/log" && echo yes)"
 
-# Sign out (ACCT-13): the focus starts on "Back to servers", Up is "Sign out".
-keys -k Up; keys -k Return; sleep 1.5
+# Home (BRW-1): the focus starts on the first card; down twice reaches "Sign out" (ACCT-13).
+sleep 2
+keys -k Down; keys -k Down; keys -k Return; sleep 1.5
 check "logout sent (ACCT-13)" yes "$(grep -q 'POST /Sessions/Logout' "$FAKE/log" && echo yes)"
 check "token dropped (ACCT-13)" no "$(grep -q 'token=' "$ACC" && echo yes || echo no)"
 shot "$OUT/6-list-signed-out.png"
@@ -64,8 +65,8 @@ check "password sign-in worked (ACCT-11, KEY-12)" yes "$(grep -q 'token=TOK' "$A
 check "no password on disk (ACCT-11)" no "$(grep -qi secret "$ACC" && echo yes || echo no)"
 shot "$OUT/9-signed-in-password.png"
 
-# Reopen: the session is checked first (ACCT-12). Back to the list, then accept.
-keys -k Return; sleep 1
+# Reopen: the session is checked first (ACCT-12). Back to the list from the home screen, then accept.
+keys -k Escape; sleep 1
 keys -k Return; sleep 1.5
 check "session checked (ACCT-12)" yes "$(grep -q 'GET /Users/Me' "$FAKE/log" && echo yes)"
 shot "$OUT/10-reopened.png"

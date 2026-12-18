@@ -53,7 +53,10 @@ src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT
 src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
 src/discovery.rs   LAN discovery over UDP 7359                               ACCT-6
 src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-9
+scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
+src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 LOOK-10 LOOK-11
+src/browse.rs      home, library and title screens, cards and poster workers           BRW-1 to BRW-6
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests

@@ -12,7 +12,7 @@
 | `CONF-6` | `[appearance] flavor`: `latte`, `frappe`, `macchiato`, `mocha` or `gtk`, default `mocha`. An unknown value falls back to `mocha` with a warning. Style guide: palette.md, "Config". | planned | `config::tests`, `spec_tests` |
 | `CONF-7` | `[appearance] accent`: one of the 14 Catppuccin accent names, default `mauve`, with unknown values falling back to `mauve`; and `opacity`, 0.0 to 1.0 clamped, default `0.85`. Style guide: palette.md, "Config". | planned | `config::tests`, `spec_tests` |
 | `CONF-8` | `[updates] check`: `true` or `false`, default `true`. When `false` the app does not look for a newer release at start (`UPD-2`); `Check again` still works. | done | `config::tests`, `spec_tests`, `self_update::tests` (`check = false` stops the request at start) |
-| `CONF-9` | `[window] fullscreen`: `auto`, `true` or `false`, default `auto` (`WIN-7`). An unknown value falls back to `auto` with a warning. | planned | `config::tests`, `spec_tests` |
+| `CONF-9` | `[window] fullscreen`: `auto`, `true` or `false`, default `auto` (`WIN-7`). An unknown value falls back to `auto` with a warning. | done | `config::tests`, `spec_tests::config_defaults_match_spec`, `spec_tests::example_config_matches_spec`, `spec_tests::man_page_matches_spec` |
 
 ## Defaults
 

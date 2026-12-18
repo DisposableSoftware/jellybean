@@ -65,8 +65,8 @@ impl Shared {
     }
 }
 
-type Hints = Vec<(&'static str, &'static str)>;
-type OptionsFn = Rc<dyn Fn(&gtk::Widget)>;
+pub(crate) type Hints = Vec<(&'static str, &'static str)>;
+pub(crate) type OptionsFn = Rc<dyn Fn(&gtk::Widget)>;
 
 struct Page {
     widget: gtk::Widget,
@@ -108,7 +108,9 @@ impl Nav {
             next_name: Cell::new(0),
         });
         let weak = Rc::downgrade(&nav);
-        window.connect_focus_widget_notify(move |_| {
+        let marked: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None);
+        window.connect_focus_widget_notify(move |w| {
+            mark_focus(w, &marked);
             if let Some(nav) = weak.upgrade() {
                 nav.refresh_hints();
             }
@@ -158,7 +160,7 @@ impl Nav {
     }
 
     /// Shows a screen on top of the others. `tasks` are aborted when it is left.
-    fn push(
+    pub(crate) fn push(
         self: &Rc<Self>,
         widget: &impl IsA<gtk::Widget>,
         hints: Hints,
@@ -180,6 +182,13 @@ impl Nav {
     }
 
     /// Attaches a background task to the screen on top, to be stopped when it is left.
+    pub(crate) fn spawn_on_top(
+        self: &Rc<Self>,
+        fut: impl std::future::Future<Output = ()> + 'static,
+    ) {
+        self.spawn(fut);
+    }
+
     fn spawn(self: &Rc<Self>, fut: impl std::future::Future<Output = ()> + 'static) {
         let handle = glib::spawn_future_local(fut);
         if let Some(page) = self.pages.borrow_mut().last_mut() {
@@ -238,7 +247,9 @@ impl Nav {
         let top = self.pages.borrow().last().map(|p| p.widget.clone());
         if let Some(top) = top {
             glib::idle_add_local_once(move || {
-                top.child_focus(gtk::DirectionType::TabForward);
+                if let Some(first) = first_focusable(&top) {
+                    focus_visibly(&first);
+                }
             });
         }
     }
@@ -462,7 +473,7 @@ fn confirm_remove(nav: &Rc<Nav>, server: &Server) {
 }
 
 /// `ACCT-13`.
-fn sign_out(nav: &Rc<Nav>, server: &Server) {
+pub(crate) fn sign_out(nav: &Rc<Nav>, server: &Server) {
     let (nav, server) = (nav.clone(), server.clone());
     glib::spawn_future_local(async move {
         if let Some(session) = &server.session {
@@ -478,6 +489,69 @@ fn sign_out(nav: &Rc<Nav>, server: &Server) {
         nav.shared.save();
         nav.show_list();
     });
+}
+
+/// The first control a Tab key would reach inside `w`.
+fn first_focusable(w: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if c.is_focusable() && c.is_visible() && c.is_sensitive() && c.is::<gtk::Button>() {
+            return Some(c);
+        }
+        if let Some(found) = first_focusable(&c) {
+            return Some(found);
+        }
+        child = c.next_sibling();
+    }
+    None
+}
+
+/// `LOOK-11`: the focused control carries the class `tv-focus`, which the stylesheet outlines.
+/// GTK's own `:focus-visible` follows its idea of keyboard use, which the app's shortcuts
+/// (handled before GTK sees the key) do not feed, so the outline is not left to it. For a text
+/// field the class goes on the field, not on its inner text widget.
+fn mark_focus(
+    window: &gtk::ApplicationWindow,
+    marked: &RefCell<Option<glib::WeakRef<gtk::Widget>>>,
+) {
+    if let Some(old) = marked.borrow_mut().take().and_then(|w| w.upgrade()) {
+        old.remove_css_class("tv-focus");
+    }
+    let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else {
+        return;
+    };
+    let target = if focus.is::<gtk::Editable>() && !focus.is::<gtk::Entry>() {
+        focus
+            .ancestor(gtk::Entry::static_type())
+            .or_else(|| focus.ancestor(gtk::PasswordEntry::static_type()))
+            .unwrap_or(focus)
+    } else {
+        focus
+    };
+    target.add_css_class("tv-focus");
+    *marked.borrow_mut() = Some(target.downgrade());
+}
+
+/// Puts the focus on `w` as a keyboard user would, so the outline shows. GTK focuses the first
+/// control of a new screen by itself, without the "visible" flag, and `grab_focus` on a widget
+/// that already has the focus changes nothing; so the focus is cleared first.
+pub(crate) fn focus_visibly(w: &gtk::Widget) {
+    let Some(win) = w.root().and_downcast::<gtk::Window>() else {
+        w.grab_focus();
+        return;
+    };
+    win.set_focus_visible(true);
+    gtk::prelude::GtkWindowExt::set_focus(&win, gtk::Widget::NONE);
+    gtk::prelude::GtkWindowExt::set_focus(&win, Some(w));
+}
+
+/// A 401: the token is dropped and sign-in opens with a line saying so (`ACCT-12`, `BRW-5`).
+pub(crate) fn session_ended(nav: &Rc<Nav>, server: &Server) {
+    if let Some(s) = nav.shared.accounts.borrow_mut().find_mut(&server.id) {
+        s.session = None;
+    }
+    nav.shared.save();
+    sign_in_screen(nav, server, &Error::Unauthorized.describe(&server.name));
 }
 
 /// `ACCT-2`, `ACCT-12`.
@@ -498,14 +572,8 @@ fn open_server(nav: &Rc<Nav>, id: &str, status: &gtk::Label) {
             .check_session(&server.address, &session.token)
             .await
         {
-            Ok(()) => signed_in_screen(&nav, &server),
-            Err(Error::Unauthorized) => {
-                if let Some(s) = nav.shared.accounts.borrow_mut().find_mut(&server.id) {
-                    s.session = None;
-                }
-                nav.shared.save();
-                sign_in_screen(&nav, &server, &Error::Unauthorized.describe(&server.name));
-            }
+            Ok(()) => crate::browse::home(&nav, &server),
+            Err(Error::Unauthorized) => session_ended(&nav, &server),
             Err(e) => status.set_label(&e.describe(&server.name)),
         }
     });
@@ -666,10 +734,10 @@ fn finish_sign_in(nav: &Rc<Nav>, server: &Server, auth: Auth) {
         .cloned()
         .unwrap_or_else(|| server.clone());
     nav.show_list();
-    signed_in_screen(nav, &server);
+    crate::browse::home(nav, &server);
 }
 
-fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
+pub(crate) fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
     let page = page_box();
     page.append(&title(&format!("Sign in to {}", server.name)));
     let notice = note(message);
@@ -822,48 +890,6 @@ fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
     });
     glib::idle_add_local_once(move || {
         use_password.grab_focus();
-    });
-}
-
-// --- Signed in (ACCT-12, ACCT-13) -----------------------------------------------------
-
-fn signed_in_screen(nav: &Rc<Nav>, server: &Server) {
-    let page = page_box();
-    let user = server
-        .session
-        .as_ref()
-        .map(|s| s.user_name.clone())
-        .unwrap_or_default();
-    page.append(&title(&server.name));
-    page.append(
-        &gtk::Label::builder()
-            .label(format!("Signed in as {user}"))
-            .build(),
-    );
-    let out = text_button("Sign out");
-    out.connect_clicked(glib::clone!(
-        #[strong]
-        nav,
-        #[strong]
-        server,
-        move |_| sign_out(&nav, &server)
-    ));
-    let back = text_button("Back to servers");
-    back.connect_clicked(glib::clone!(
-        #[strong]
-        nav,
-        move |_| nav.show_list()
-    ));
-    page.append(&out);
-    page.append(&back);
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
-    glib::idle_add_local_once(move || {
-        back.grab_focus();
     });
 }
 

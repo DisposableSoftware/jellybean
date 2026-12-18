@@ -6,10 +6,46 @@ Writes its port to DIR/port and each request line to DIR/log. Quick Connect stay
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists."""
-import http.server, json, os, sys
+import http.server, json, os, struct, sys, zlib
 
 d = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
+
+TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942, 102),
+          ("Dune", 2021, 155), ("Everything Everywhere", 2022, 139), ("Fargo", 1996, 98),
+          ("Gattaca", 1997, 106), ("Heat", 1995, 170), ("Inception", 2010, 148),
+          ("Jaws", 1975, 124), ("Kes", 1969, 110), ("Leon", 1994, 110),
+          ("Metropolis", 1927, 150), ("Nosferatu", 1922, 94), ("Oldboy", 2003, 120),
+          ("Parasite", 2019, 132), ("Quiz Show", 1994, 133), ("Ran", 1985, 160)]
+LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
+
+
+def png(r, g, b, w=200, h=300):
+    # A flat poster with lighter bands, as a valid PNG.
+    rows = b""
+    for y in range(h):
+        k = 40 if (y // 30) % 2 == 0 else 0
+        rows += b"\x00" + bytes([min(r + k, 255), min(g + k, 255), min(b + k, 255)]) * w
+
+    def chunk(t, d):
+        c = struct.pack(">I", len(d)) + t + d
+        return c + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def item(i, name, year=None, mins=None, folder=False, poster=True):
+    d = {"Id": i, "Name": name, "IsFolder": folder,
+         "Overview": ("A film, " + name + ", told in a few sentences so the page has something to show. ") * 3}
+    if year:
+        d["ProductionYear"] = year
+    if mins:
+        d["RunTimeTicks"] = mins * 600_000_000
+    if poster:
+        d["ImageTags"] = {"Primary": "tag"}
+    return d
+
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -44,6 +80,27 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/Users/Me":
             ok = 'Token="TOK"' in self.headers.get("Authorization", "") and not os.path.exists(os.path.join(d, "expire"))
             self.reply(200 if ok else 401, {} if ok else None)
+        elif p == "/UserViews":
+            self.reply(200, {"Items": [item("lib%d" % n, name, folder=True, poster=(n == 0)) for n, (name, _) in enumerate(LIBS)], "TotalRecordCount": len(LIBS)})
+        elif p == "/UserItems/Resume":
+            if os.path.exists(os.path.join(d, "no-resume")):
+                self.reply(200, {"Items": [], "TotalRecordCount": 0})
+            else:
+                self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])], "TotalRecordCount": 4})
+        elif p == "/Items":
+            if os.path.exists(os.path.join(d, "fail-items")):
+                self.reply(500)
+            else:
+                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
+                self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
+        elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
+            n = sum(p.encode()) % 7
+            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif p == "/Sessions/Logout":
             self.reply(204)
         else:
