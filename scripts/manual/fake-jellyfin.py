@@ -7,11 +7,11 @@ pending until DIR/approve exists. The password sign-in takes jellyfan / secret. 
 Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
-byte ranges; DIR/fail-playback makes PlaybackInfo answer 500. Every POST body goes to
+byte ranges; DIR/fail-playback makes PlaybackInfo answer 500. A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
 import http.server, json, os, re, struct, sys, zlib
 
-d = sys.argv[1]
+d = d_dir = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
 
 TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942, 102),
@@ -47,6 +47,11 @@ def item(i, name, year=None, mins=None, folder=False, poster=True):
         d["RunTimeTicks"] = mins * 600_000_000
     if poster:
         d["ImageTags"] = {"Primary": "tag"}
+    pos = os.path.join(d_dir, "pos-" + i)
+    if os.path.exists(pos):
+        ticks = int(open(pos).read())
+        d["UserData"] = {"PlaybackPositionTicks": 0 if ticks > 0.9 * (mins or 1) * 600_000_000 else ticks,
+                         "Played": ticks > 0.9 * (mins or 1) * 600_000_000}
     return d
 
 
@@ -132,6 +137,11 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/Items":
             if os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
+            elif "ids=" in self.path:
+                i = self.path.split("ids=")[1].split("&")[0]
+                n = int(i[1:])
+                t, y, m = TITLES[n]
+                self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
                 self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
@@ -160,6 +170,10 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p.startswith("/Videos/") and p.endswith("/stream"):
             self.serve_video()
         elif p.startswith("/Sessions/Playing"):
+            if p.endswith("/Stopped"):
+                b = json.loads(body or "{}")
+                with open(os.path.join(d, "pos-" + b.get("ItemId", "x")), "w") as f:
+                    f.write(str(b.get("PositionTicks", 0)))
             self.reply(204)
         elif p == "/Sessions/Logout":
             self.reply(204)

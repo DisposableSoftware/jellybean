@@ -2,7 +2,7 @@
 //! Jellyfin server says how to play, and the playback keys act on it.
 
 use crate::accounts::Server;
-use crate::jellyfin::{Error, Item, PlayInfo};
+use crate::jellyfin::{Error, Item, PlayInfo, Report, ReportKind};
 use crate::mpv::{EndReason, Event, Mpv, Value, WatchGuard};
 use crate::screens::{self, Nav};
 use gtk::glib::translate::ToGlibPtr;
@@ -16,6 +16,11 @@ use std::time::{Duration, Instant};
 pub const SEEK_SECONDS: f64 = 10.0;
 /// The overlay stays this long after the last key (`PLAY-4`).
 pub const OVERLAY_MS: u64 = 4000;
+/// Progress goes to the server this often (`PLAY-7`).
+pub const PROGRESS_SECONDS: u64 = 10;
+/// A saved position this close to the start counts as none (`PLAY-5`).
+pub const RESUME_MIN_SECONDS: f64 = 10.0;
+const TICKS: f64 = 10_000_000.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -67,6 +72,32 @@ pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
     ]
 }
 
+/// Where `Resume` starts: the saved position of a title that is not watched, and nothing
+/// for a position within 10 seconds of the start (`PLAY-5`).
+pub fn start_position(item: &Item) -> f64 {
+    let s = item.position_ticks as f64 / TICKS;
+    if item.played || s < RESUME_MIN_SECONDS {
+        0.0
+    } else {
+        s
+    }
+}
+
+/// Whether a progress report is due: every 10 seconds (`PLAY-7`).
+pub fn progress_due(since_last: Duration) -> bool {
+    since_last >= Duration::from_secs(PROGRESS_SECONDS)
+}
+
+/// Runs `f`, and once more when it fails (`PLAY-7`: the `Stopped` report is tried again).
+pub async fn retry_once<T, E, Fut: std::future::Future<Output = Result<T, E>>>(
+    mut f: impl FnMut() -> Fut,
+) -> Result<T, E> {
+    match f().await {
+        Ok(v) => Ok(v),
+        Err(_) => f().await,
+    }
+}
+
 /// `1:02:03`, or `2:05` under an hour.
 pub fn format_time(seconds: f64) -> String {
     let s = seconds.max(0.0).round() as u64;
@@ -109,6 +140,14 @@ pub struct Player {
     paused: Cell<bool>,
     last_key: Cell<Option<Instant>>,
     guard: RefCell<Option<WatchGuard>>,
+    info: RefCell<Option<PlayInfo>>,
+    started: Cell<bool>,
+    ended: Cell<bool>,
+    failed: Cell<bool>,
+    last_report: Cell<Instant>,
+    audio: Cell<Option<i64>>,
+    subtitle: Cell<Option<i64>>,
+    on_close: RefCell<Option<Box<dyn FnOnce()>>>,
     nav: Rc<Nav>,
     server: Server,
 }
@@ -126,8 +165,15 @@ fn wl_display(display: &gdk::Display) -> *mut c_void {
     }
 }
 
-/// Opens the player on `item` from `start_seconds` (`PLAY-1`).
-pub fn play(nav: &Rc<Nav>, server: &Server, item: &Item, start_seconds: f64) {
+/// Opens the player on `item` from `start_seconds` (`PLAY-1`). `on_close` runs once the
+/// server has been told playback stopped, so the screen below can show the new state.
+pub fn play(
+    nav: &Rc<Nav>,
+    server: &Server,
+    item: &Item,
+    start_seconds: f64,
+    on_close: impl FnOnce() + 'static,
+) {
     let area = gtk::GLArea::builder()
         .hexpand(true)
         .vexpand(true)
@@ -193,6 +239,14 @@ pub fn play(nav: &Rc<Nav>, server: &Server, item: &Item, start_seconds: f64) {
         paused: Cell::new(false),
         last_key: Cell::new(None),
         guard: RefCell::new(None),
+        info: RefCell::new(None),
+        started: Cell::new(false),
+        ended: Cell::new(false),
+        failed: Cell::new(false),
+        last_report: Cell::new(Instant::now()),
+        audio: Cell::new(None),
+        subtitle: Cell::new(None),
+        on_close: RefCell::new(Some(Box::new(on_close))),
         nav: nav.clone(),
         server: server.clone(),
     });
@@ -245,6 +299,7 @@ pub fn play(nav: &Rc<Nav>, server: &Server, item: &Item, start_seconds: f64) {
                 area.make_current();
                 p.mpv.borrow_mut().free_render();
                 CURRENT.with(|c| *c.borrow_mut() = None);
+                p.close();
             }
         }
     });
@@ -268,6 +323,7 @@ pub fn play(nav: &Rc<Nav>, server: &Server, item: &Item, start_seconds: f64) {
             loop {
                 glib::timeout_future(Duration::from_millis(250)).await;
                 player.refresh_overlay();
+                player.tick();
             }
         }
     ));
@@ -292,7 +348,11 @@ impl Player {
         match info {
             Ok(info) => {
                 let header = client.auth_header(Some(&session.token));
-                if let Err(e) = self.load(&info, &header, start_seconds) {
+                self.audio.set(info.default_audio);
+                self.subtitle.set(info.default_subtitle);
+                let loaded = self.load(&info, &header, start_seconds);
+                *self.info.borrow_mut() = Some(info);
+                if let Err(e) = loaded {
                     self.fail(&e);
                 }
             }
@@ -324,7 +384,14 @@ impl Player {
             let Some(ev) = ev else { break };
             match ev {
                 Event::Property(name, value) => self.property(&name, value),
-                Event::EndFile(EndReason::Eof) => self.nav.back(),
+                Event::FileLoaded => {
+                    self.started.set(true);
+                    self.report(ReportKind::Start);
+                }
+                Event::EndFile(EndReason::Eof) => {
+                    self.ended.set(true);
+                    self.nav.back();
+                }
                 Event::EndFile(EndReason::Error(code)) => {
                     self.fail(&format!(
                         "Can't play this: {}",
@@ -350,9 +417,12 @@ impl Player {
             ("time-pos", Value::Double(v)) => self.position.set(v),
             ("duration", Value::Double(v)) => self.duration.set(v),
             ("pause", Value::Flag(p)) => {
-                self.paused.set(p);
+                let changed = self.paused.replace(p) != p;
                 self.state.set_label(if p { "Paused" } else { "" });
                 self.refresh_overlay();
+                if changed {
+                    self.report(ReportKind::Progress);
+                }
             }
             _ => return,
         }
@@ -366,6 +436,78 @@ impl Player {
             (self.position.get() / d).clamp(0.0, 1.0)
         } else {
             0.0
+        });
+    }
+
+    fn report_for(&self, failed: bool, position: f64) -> Option<Report> {
+        let info = self.info.borrow();
+        let info = info.as_ref()?;
+        Some(Report {
+            item_id: info.item_id.clone(),
+            media_source_id: info.media_source_id.clone(),
+            play_session_id: info.play_session_id.clone(),
+            position_ticks: (position * TICKS) as i64,
+            paused: self.paused.get(),
+            audio: self.audio.get(),
+            subtitle: self.subtitle.get(),
+            method: info.method,
+            failed,
+        })
+    }
+
+    /// Tells the server (`PLAY-7`); an answer that fails changes nothing on screen.
+    fn report(&self, kind: ReportKind) {
+        if !self.started.get() {
+            return;
+        }
+        let Some(report) = self.report_for(false, self.position.get()) else {
+            return;
+        };
+        self.last_report.set(Instant::now());
+        let (shared, server) = (self.nav.shared.clone(), self.server.clone());
+        glib::spawn_future_local(async move {
+            if let Some(s) = &server.session {
+                let _ = shared
+                    .client
+                    .report(&server.address, &s.token, kind, &report)
+                    .await;
+            }
+        });
+    }
+
+    fn tick(&self) {
+        if self.started.get() && progress_due(self.last_report.get().elapsed()) {
+            self.report(ReportKind::Progress);
+        }
+    }
+
+    /// The screen is gone: tell the server playback stopped, twice if the first try
+    /// fails, then let the screen below refresh (`PLAY-7`).
+    fn close(&self) {
+        let on_close = self.on_close.borrow_mut().take();
+        let position = if self.ended.get() {
+            self.duration.get()
+        } else {
+            self.position.get()
+        };
+        let report = if self.started.get() {
+            self.report_for(self.failed.get(), position)
+        } else {
+            None
+        };
+        let (shared, server) = (self.nav.shared.clone(), self.server.clone());
+        glib::spawn_future_local(async move {
+            if let (Some(report), Some(s)) = (report, &server.session) {
+                let _ = retry_once(|| {
+                    shared
+                        .client
+                        .report(&server.address, &s.token, ReportKind::Stopped, &report)
+                })
+                .await;
+            }
+            if let Some(f) = on_close {
+                f();
+            }
         });
     }
 
@@ -397,6 +539,7 @@ impl Player {
                 let _ = mpv.command(&["seek", &format!("{target:.3}"), "absolute"]);
                 self.position.set(target);
                 self.show_overlay();
+                self.report(ReportKind::Progress);
             }
             Action::Accept => {
                 if self.overlay.is_visible() && !self.paused.get() {
@@ -441,6 +584,47 @@ mod tests {
         assert!(!overlay_visible(false, None));
         assert!(overlay_visible(true, None));
         assert!(overlay_visible(true, Some(ms(60_000))));
+    }
+
+    #[test]
+    fn resume_starts_at_the_saved_position_unless_watched_or_near_the_start() {
+        let mut item = Item {
+            position_ticks: 37_230_000_000,
+            ..Item::default()
+        };
+        assert_eq!(start_position(&item), 3723.0);
+        item.played = true;
+        assert_eq!(start_position(&item), 0.0, "a watched title starts over");
+        item.played = false;
+        item.position_ticks = 99_000_000;
+        assert_eq!(start_position(&item), 0.0, "9.9 s is no position");
+        item.position_ticks = 100_000_000;
+        assert_eq!(start_position(&item), 10.0);
+        assert_eq!(start_position(&Item::default()), 0.0);
+    }
+
+    #[test]
+    fn progress_is_due_every_ten_seconds() {
+        assert!(!progress_due(Duration::from_millis(9_999)));
+        assert!(progress_due(Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn a_failed_stopped_report_is_tried_once_more_and_no_more() {
+        let calls = Cell::new(0);
+        let ok = glib::MainContext::new().block_on(retry_once(|| {
+            calls.set(calls.get() + 1);
+            let n = calls.get();
+            async move { if n == 1 { Err("down") } else { Ok(n) } }
+        }));
+        assert_eq!(ok, Ok(2));
+        calls.set(0);
+        let bad: Result<i32, &str> = glib::MainContext::new().block_on(retry_once(|| {
+            calls.set(calls.get() + 1);
+            async { Err("down") }
+        }));
+        assert_eq!(bad, Err("down"));
+        assert_eq!(calls.get(), 2, "one try and one retry");
     }
 
     #[test]

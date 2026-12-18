@@ -300,6 +300,25 @@ impl Client {
         Ok((items, more))
     }
 
+    /// `GET /Items?ids=` (`BRW-7`): one item as it is now, with its user data.
+    pub async fn item(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<Item, Error> {
+        let path = format!(
+            "/Items?userId={}&ids={}&fields=Overview",
+            escape(user_id),
+            escape(id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        parse_items(&v).into_iter().next().ok_or(Error::Status(404))
+    }
+
     /// `GET /Items/{id}/Images/Primary` (`BRW-3`).
     pub async fn poster(&self, address: &str, token: &str, id: &str) -> Result<glib::Bytes, Error> {
         let path = format!("/Items/{}/Images/Primary?maxWidth=400", escape(id));
@@ -329,7 +348,7 @@ fn escape(s: &str) -> String {
 }
 
 /// What the browse screens need of a Jellyfin item (`BRW-3`, `BRW-4`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -338,6 +357,15 @@ pub struct Item {
     pub minutes: Option<i64>,
     pub has_poster: bool,
     pub is_folder: bool,
+    /// Jellyfin's `Type`: `Movie`, `Series`, `Season`, `Episode` and so on.
+    pub kind: String,
+    pub series_id: Option<String>,
+    pub series_name: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    /// `UserData`: where the user stopped, in ticks, and whether it counts as watched.
+    pub position_ticks: i64,
+    pub played: bool,
 }
 
 fn parse_items(v: &Value) -> Vec<Item> {
@@ -354,6 +382,15 @@ fn parse_items(v: &Value) -> Vec<Item> {
                         minutes: i["RunTimeTicks"].as_i64().map(|t| t / 600_000_000),
                         has_poster: i["ImageTags"]["Primary"].as_str().is_some(),
                         is_folder: i["IsFolder"].as_bool().unwrap_or(false),
+                        kind: i["Type"].as_str().unwrap_or_default().to_owned(),
+                        series_id: i["SeriesId"].as_str().map(str::to_owned),
+                        series_name: i["SeriesName"].as_str().unwrap_or_default().to_owned(),
+                        season: i["ParentIndexNumber"].as_i64(),
+                        episode: i["IndexNumber"].as_i64(),
+                        position_ticks: i["UserData"]["PlaybackPositionTicks"]
+                            .as_i64()
+                            .unwrap_or(0),
+                        played: i["UserData"]["Played"].as_bool().unwrap_or(false),
                     })
                 })
                 .collect()

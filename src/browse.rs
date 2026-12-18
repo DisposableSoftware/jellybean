@@ -2,6 +2,7 @@
 
 use crate::accounts::Server;
 use crate::jellyfin::{Error, Item, LIBRARY_LIMIT};
+use crate::player;
 use crate::screens::{self, Nav};
 use gtk::{gdk, glib, prelude::*};
 use std::cell::RefCell;
@@ -26,7 +27,7 @@ pub fn card_text(item: &Item) -> (String, String, String) {
     (item.name.clone(), year, letter)
 }
 
-/// `119 min`, `2 h 5 min`, or nothing (`BRW-4`).
+/// `1979  ·  1 h 59 min  ·  Watched`, or nothing (`BRW-4`, `BRW-7`).
 pub fn meta_line(item: &Item) -> String {
     let mut parts = Vec::new();
     if let Some(y) = item.year {
@@ -38,6 +39,9 @@ pub fn meta_line(item: &Item) -> String {
         } else {
             format!("{m} min")
         });
+    }
+    if item.played {
+        parts.push("Watched".to_owned());
     }
     parts.join("  ·  ")
 }
@@ -490,6 +494,16 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
     side.set_focusable(false);
     row.append(&side);
     let info = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    row.append(&info);
+    fill_info(ctx, &info, item);
+}
+
+/// The words and the buttons of a title page (`BRW-4`, `BRW-7`); built again when the
+/// user comes back from the player, so the page shows the new state.
+fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item) {
+    while let Some(child) = info.first_child() {
+        info.remove(&child);
+    }
     info.append(&heading(&item.name, "title-1"));
     info.append(
         &gtk::Label::builder()
@@ -506,17 +520,57 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
             .halign(gtk::Align::Start)
             .build(),
     );
-    let play = gtk::Button::builder()
-        .label("Play")
-        .halign(gtk::Align::Start)
-        .build();
-    play.connect_clicked({
-        let (nav, server, item) = (nav.clone(), ctx.server.clone(), item.clone());
-        move |_| crate::player::play(&nav, &server, &item, 0.0)
+    let reload: Rc<dyn Fn()> = Rc::new({
+        let (ctx, info, id) = (ctx.clone(), info.downgrade(), item.id.clone());
+        move || {
+            let (ctx, info, id) = (ctx.clone(), info.clone(), id.clone());
+            ctx.nav.clone().spawn_on_top(async move {
+                let Some(session) = ctx.server.session.clone() else {
+                    return;
+                };
+                let got = ctx
+                    .nav
+                    .shared
+                    .client
+                    .item(&ctx.server.address, &session.token, &session.user_id, &id)
+                    .await;
+                if let (Ok(fresh), Some(info)) = (got, info.upgrade()) {
+                    fill_info(&ctx, &info, &fresh);
+                }
+            });
+        }
     });
-    info.append(&play);
-    row.append(&info);
-    focus_later(&play);
+    let start = player::start_position(item);
+    let button = |label: String, from: f64| {
+        let b = gtk::Button::builder()
+            .label(label)
+            .halign(gtk::Align::Start)
+            .build();
+        b.connect_clicked({
+            let (nav, server, item, reload) = (
+                ctx.nav.clone(),
+                ctx.server.clone(),
+                item.clone(),
+                reload.clone(),
+            );
+            move |_| {
+                let reload = reload.clone();
+                player::play(&nav, &server, &item, from, move || reload());
+            }
+        });
+        b
+    };
+    let first = if start > 0.0 {
+        let resume = button(format!("Resume from {}", player::format_time(start)), start);
+        info.append(&resume);
+        info.append(&button("Play from the start".to_owned(), 0.0));
+        resume
+    } else {
+        let play = button("Play".to_owned(), 0.0);
+        info.append(&play);
+        play
+    };
+    focus_later(&first);
 }
 
 #[cfg(test)]
@@ -532,6 +586,7 @@ mod tests {
             minutes,
             has_poster: false,
             is_folder: false,
+            ..Default::default()
         }
     }
 
@@ -563,5 +618,10 @@ mod tests {
         );
         assert_eq!(meta_line(&item("x", None, None)), "");
         assert_eq!(meta_line(&item("x", None, Some(0))), "");
+        let watched = Item {
+            played: true,
+            ..item("x", Some(1979), Some(45))
+        };
+        assert_eq!(meta_line(&watched), "1979  ·  45 min  ·  Watched");
     }
 }

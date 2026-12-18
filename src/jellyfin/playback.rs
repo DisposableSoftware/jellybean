@@ -172,3 +172,91 @@ impl Client {
         parse_play_info(address, item_id, &v)
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReportKind {
+    Start,
+    Progress,
+    Stopped,
+}
+
+impl ReportKind {
+    fn path(self) -> &'static str {
+        match self {
+            ReportKind::Start => "/Sessions/Playing",
+            ReportKind::Progress => "/Sessions/Playing/Progress",
+            ReportKind::Stopped => "/Sessions/Playing/Stopped",
+        }
+    }
+}
+
+impl PlayMethod {
+    fn as_str(self) -> &'static str {
+        match self {
+            PlayMethod::DirectPlay => "DirectPlay",
+            PlayMethod::DirectStream => "DirectStream",
+            PlayMethod::Transcode => "Transcode",
+        }
+    }
+}
+
+/// What the server is told about a playing title (`PLAY-7`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    pub item_id: String,
+    pub media_source_id: String,
+    pub play_session_id: String,
+    pub position_ticks: i64,
+    pub paused: bool,
+    pub audio: Option<i64>,
+    /// `None` is subtitles off.
+    pub subtitle: Option<i64>,
+    pub method: PlayMethod,
+    pub failed: bool,
+}
+
+impl Report {
+    pub fn body(&self, kind: ReportKind) -> Value {
+        let mut v = json!({
+            "ItemId": self.item_id,
+            "MediaSourceId": self.media_source_id,
+            "PlaySessionId": self.play_session_id,
+            "PositionTicks": self.position_ticks,
+        });
+        if kind == ReportKind::Stopped {
+            if self.failed {
+                v["Failed"] = json!(true);
+            }
+            return v;
+        }
+        v["IsPaused"] = json!(self.paused);
+        v["CanSeek"] = json!(true);
+        v["PlayMethod"] = json!(self.method.as_str());
+        if let Some(a) = self.audio {
+            v["AudioStreamIndex"] = json!(a);
+        }
+        v["SubtitleStreamIndex"] = json!(self.subtitle.unwrap_or(-1));
+        v
+    }
+}
+
+impl Client {
+    /// `POST /Sessions/Playing`, `/Progress` and `/Stopped` (`PLAY-7`).
+    pub async fn report(
+        &self,
+        address: &str,
+        token: &str,
+        kind: ReportKind,
+        report: &Report,
+    ) -> Result<(), Error> {
+        self.request(
+            "POST",
+            address,
+            kind.path(),
+            Some(token),
+            Some(report.body(kind)),
+        )
+        .await
+        .map(|_| ())
+    }
+}

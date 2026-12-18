@@ -91,7 +91,8 @@ pub fn fake(routes: &[(&str, &[(u16, &str)])]) -> Fake {
                     let mut table = table.lock().unwrap();
                     let found = table
                         .iter_mut()
-                        .find(|(route, _)| key.starts_with(route.as_str()));
+                        .filter(|(route, _)| key.starts_with(route.as_str()))
+                        .max_by_key(|(route, _)| route.len());
                     found.map(|(_, (answers, next))| {
                         let a = answers[(*next).min(answers.len() - 1)].clone();
                         *next += 1;
@@ -404,7 +405,8 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
             overview: "In space.".into(),
             minutes: Some(119),
             has_poster: true,
-            is_folder: false
+            is_folder: false,
+            ..Default::default()
         }
     );
     assert!(!views[1].has_poster && views[1].is_folder && views[1].year.is_none());
@@ -538,5 +540,79 @@ fn no_playable_source_and_refusals_are_told_apart() {
     assert_eq!(
         Error::NotPlayable.describe("x"),
         "The server can't play this file"
+    );
+}
+
+#[test]
+fn reports_say_what_is_watched_and_how() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        ("POST /Sessions/Playing", &[(204, "")]),
+        ("POST /Sessions/Playing/Progress", &[(204, "")]),
+        ("POST /Sessions/Playing/Stopped", &[(204, "")]),
+    ]);
+    let c = Client::new("dev");
+    let mut r = Report {
+        item_id: "it1".into(),
+        media_source_id: "ms1".into(),
+        play_session_id: "ps1".into(),
+        position_ticks: 450_000_000,
+        paused: true,
+        audio: Some(2),
+        subtitle: None,
+        method: PlayMethod::DirectStream,
+        failed: false,
+    };
+    run(c.report(&f.address, "tok", ReportKind::Start, &r)).unwrap();
+    run(c.report(&f.address, "tok", ReportKind::Progress, &r)).unwrap();
+    r.subtitle = Some(4);
+    r.failed = true;
+    run(c.report(&f.address, "tok", ReportKind::Stopped, &r)).unwrap();
+    let reqs = f.reqs.lock().unwrap();
+    let body = |line: &str| -> Value {
+        let r = reqs.iter().find(|r| r.line == line).unwrap();
+        assert!(r.auth.contains("Token=\"tok\""));
+        serde_json::from_str(&r.body).unwrap()
+    };
+    let start = body("POST /Sessions/Playing");
+    assert_eq!(start["ItemId"], "it1");
+    assert_eq!(start["MediaSourceId"], "ms1");
+    assert_eq!(start["PlaySessionId"], "ps1");
+    assert_eq!(start["PositionTicks"], 450_000_000);
+    assert_eq!(start["IsPaused"], true);
+    assert_eq!(start["AudioStreamIndex"], 2);
+    assert_eq!(start["SubtitleStreamIndex"], -1, "off");
+    assert_eq!(start["PlayMethod"], "DirectStream");
+    assert_eq!(
+        body("POST /Sessions/Playing/Progress")["PositionTicks"],
+        450_000_000
+    );
+    let stopped = body("POST /Sessions/Playing/Stopped");
+    assert_eq!(stopped["PositionTicks"], 450_000_000);
+    assert_eq!(stopped["Failed"], true);
+    assert!(stopped.get("IsPaused").is_none());
+}
+
+#[test]
+fn an_item_comes_with_its_user_data() {
+    crate::test_support::warm_up();
+    let f = fake(&[(
+        "GET /Items?userId=u1&ids=e1",
+        &[(
+            200,
+            r#"{"Items":[{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesId":"s1","SeriesName":"Show","ParentIndexNumber":1,"IndexNumber":3,"UserData":{"PlaybackPositionTicks":9000000000,"Played":false}}],"TotalRecordCount":1}"#,
+        )],
+    )]);
+    let c = Client::new("d");
+    let item = run(c.item(&f.address, "t", "u1", "e1")).unwrap();
+    assert_eq!(item.kind, "Episode");
+    assert_eq!(item.series_id.as_deref(), Some("s1"));
+    assert_eq!((item.season, item.episode), (Some(1), Some(3)));
+    assert_eq!(item.position_ticks, 9_000_000_000);
+    assert!(!item.played);
+    let none = fake(&[("GET /Items", &[(200, r#"{"Items":[]}"#)])]);
+    assert_eq!(
+        run(c.item(&none.address, "t", "u1", "x")),
+        Err(Error::Status(404))
     );
 }
