@@ -300,6 +300,25 @@ impl Client {
         Ok((items, more))
     }
 
+    /// `GET /Items?searchTerm=` (`BRW-10`): titles, series and episodes that match.
+    pub async fn search(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        term: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Items?userId={}&searchTerm={}&recursive=true&includeItemTypes=Movie,Series,Episode&limit={SEARCH_LIMIT}&fields=Overview",
+            escape(user_id),
+            escape(term)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
     /// `GET /Shows/{id}/Seasons` (`BRW-8`).
     pub async fn seasons(
         &self,
@@ -398,6 +417,9 @@ impl Client {
             .map(|_| ())
     }
 }
+
+/// The most results a search shows (`BRW-10`).
+pub const SEARCH_LIMIT: u64 = 60;
 
 /// The most items a library screen loads (`BRW-2`).
 pub const LIBRARY_LIMIT: u64 = 200;

@@ -7,9 +7,9 @@ pending until DIR/approve exists. The password sign-in takes jellyfan / secret. 
 Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
-byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
+byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
-import http.server, json, os, re, struct, sys, zlib
+import http.server, json, os, re, struct, sys, urllib.parse, zlib
 
 d = d_dir = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
@@ -155,6 +155,12 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/Items":
             if os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
+            elif "searchTerm=" in self.path:
+                term = urllib.parse.unquote(self.path.split("searchTerm=")[1].split("&")[0]).lower()
+                found = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES) if term in t.lower()]
+                found += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items() if term in v[0].lower()]
+                found += [e for sid in SERIES for e in all_episodes(sid) if term in e["Name"].lower() or term in SERIES[sid][0].lower()]
+                self.reply(200, {"Items": found[:60], "TotalRecordCount": len(found)})
             elif "ids=" in self.path:
                 i = self.path.split("ids=")[1].split("&")[0]
                 found = [e for sid in SERIES for e in all_episodes(sid) if e["Id"] == i]

@@ -4,7 +4,6 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 
 1. Playback, in this order (`BRW-4` finishes with it):
    1. `PKG-16` (the AppImage carries libmpv; `src/mpv.rs` and `PLAY-1` to `PLAY-11` are built, `PLAY-3` waits for a Steam Machine and a Deck).
-   2. `BRW-10`: search.
 2. `LOOK-3`: the four Catppuccin palette files.
 3. `CONF-6`, `CONF-7`: `[appearance]` keys (`flavor`, `accent`, `opacity`).
 4. `LOOK-2`, `LOOK-5`, `LOOK-6`: theme module and the generic scoped `style.css`; the window gets its binary-name class.

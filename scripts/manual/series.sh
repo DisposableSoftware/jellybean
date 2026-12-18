@@ -37,7 +37,7 @@ launch "$T/cfg"; sleep 2
 keys -k Return                      # the saved server: home
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
-keys -k Down; keys -k Right; keys -k Return; sleep 3        # Libraries row, Shows, its grid
+keys -k Down; keys -k Right; keys -k Right; keys -k Return; sleep 3   # Libraries row (Search, Movies), Shows, its grid
 keys -k Down; keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right
 shot "$OUT/series-0-library.png"
 keys -k Return; sleep 2.5                                    # the series

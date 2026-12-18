@@ -46,6 +46,7 @@ keys -k Escape; sleep 0.8          # back from the player
 keys -k Escape; sleep 0.8          # back from the title
 
 keys -k Down; sleep 0.4
+keys -k Right                       # the Search card comes first in the row; Movies is next
 keys -k Return; sleep 3
 shot "$OUT/browse-5-library.png"
 check "the library was asked for sorted, limited (BRW-2)" yes "$(grep -E 'GET /Items\?userId=U1&parentId=lib0&recursive=true.*sortBy=SortName&limit=200' "$FAKE/log" | head -1 | grep -q . && echo yes)"
@@ -54,7 +55,7 @@ shot "$OUT/browse-6-library-focus.png"
 keys -k Escape; sleep 0.8
 
 touch "$FAKE/fail-items"
-keys -k Down; keys -k Return; sleep 2
+keys -k Down; keys -k Right; keys -k Return; sleep 2
 shot "$OUT/browse-7-error.png"
 keys -k Escape; sleep 0.5
 

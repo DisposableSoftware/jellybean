@@ -683,3 +683,29 @@ fn watched_and_unwatched_are_a_post_and_a_delete() {
         Err(Error::Status(500))
     );
 }
+
+#[test]
+fn a_search_asks_for_matching_titles_series_and_episodes_with_the_term_escaped() {
+    crate::test_support::warm_up();
+    let f = fake(&[(
+        "GET /Items?userId=u%201&searchTerm=",
+        &[(
+            200,
+            r#"{"Items":[{"Id":"s1","Name":"Severance","Type":"Series","IsFolder":true},{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesName":"Severance"}]}"#,
+        )],
+    )]);
+    let c = Client::new("d");
+    let items = run(c.search(&f.address, "tok", "u 1", "a&b c")).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1].series_name, "Severance");
+    let req = f.reqs.lock().unwrap()[0].clone();
+    for part in [
+        "searchTerm=a%26b%20c",
+        "recursive=true",
+        "includeItemTypes=Movie,Series,Episode",
+        "limit=60",
+    ] {
+        assert!(req.line.contains(part), "{part}: {}", req.line);
+    }
+    assert!(req.auth.contains("Token=\"tok\""));
+}

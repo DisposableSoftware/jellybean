@@ -125,7 +125,18 @@ impl Ctx {
 
     /// A card (`BRW-3`): poster over title and year; the letter stays when there is no poster.
     fn card(self: &Rc<Self>, item: &Item, open: impl Fn() + 'static) -> gtk::Button {
+        self.card_with(item, None, open)
+    }
+
+    /// `card`, with the line under the title set (a search result names its series).
+    fn card_with(
+        self: &Rc<Self>,
+        item: &Item,
+        sub: Option<&str>,
+        open: impl Fn() + 'static,
+    ) -> gtk::Button {
         let (title, year, letter) = card_text(item);
+        let year = sub.map_or(year, str::to_owned);
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
             .css_classes(["poster"])
@@ -374,7 +385,8 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
                                 first = first.or(cards.first().cloned());
                                 rows.append(&row("Continue Watching", &cards));
                             }
-                            let cards: Vec<_> = views.iter().map(|v| library_card(c, v)).collect();
+                            let mut cards: Vec<_> = vec![search_card(c)];
+                            cards.extend(views.iter().map(|v| library_card(c, v)));
                             first = first.or(cards.first().cloned());
                             rows.append(&row("Libraries", &cards));
                             if let Some(f) = first {
@@ -405,6 +417,18 @@ fn open_item(ctx: &Rc<Ctx>, item: &Item) {
     } else {
         item_page(ctx, item);
     }
+}
+
+/// The first card of the Libraries row opens search (`BRW-10`).
+fn search_card(c: &Rc<Ctx>) -> gtk::Button {
+    let ctx = c.clone();
+    let item = Item {
+        id: "search".into(),
+        name: "Search".into(),
+        is_folder: true,
+        ..Item::default()
+    };
+    c.card(&item, move || search(&ctx.nav, &ctx.server))
 }
 
 fn library_card(c: &Rc<Ctx>, lib: &Item) -> gtk::Button {
@@ -695,6 +719,137 @@ fn episodes_page(ctx: &Rc<Ctx>, series: &Item, season: &Item) {
     list_screen(&ctx.nav, &ctx.server, &title, None, fetch, open, false);
 }
 
+// ---- search (BRW-10) ---------------------------------------------------------------
+
+/// Results are asked for this long after the last keystroke (`BRW-10`).
+pub const SEARCH_DELAY: Duration = Duration::from_millis(400);
+
+/// What a search for `text` asks the server, or nothing for an empty field (`BRW-10`).
+pub fn search_term(text: &str) -> Option<&str> {
+    let t = text.trim();
+    (!t.is_empty()).then_some(t)
+}
+
+/// One text field, and under it the results as cards (`BRW-10`).
+pub fn search(nav: &Rc<Nav>, server: &Server) {
+    let content = body();
+    content.append(&heading("Search", "title-2"));
+    let entry = gtk::Entry::builder()
+        .placeholder_text("Titles, series and episodes")
+        .hexpand(true)
+        .build();
+    content.append(&entry);
+    let status = status_label();
+    status.set_visible(false);
+    let retry = gtk::Button::builder()
+        .label("Try again")
+        .halign(gtk::Align::Start)
+        .visible(false)
+        .build();
+    let grid = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(1)
+        .max_children_per_line(14)
+        .row_spacing(28)
+        .column_spacing(24)
+        .valign(gtk::Align::Start)
+        .build();
+    content.append(&status);
+    content.append(&retry);
+    content.append(&grid);
+    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    let ctx = Ctx::new(nav, server);
+    let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let latest = Rc::new(std::cell::Cell::new(0u32));
+
+    let run: Rc<dyn Fn()> = Rc::new(glib::clone!(
+        #[strong]
+        ctx,
+        #[strong]
+        latest,
+        #[weak]
+        entry,
+        #[weak]
+        status,
+        #[weak]
+        retry,
+        #[weak]
+        grid,
+        move || {
+            let ticket = latest.get() + 1;
+            latest.set(ticket);
+            while let Some(child) = grid.first_child() {
+                grid.remove(&child);
+            }
+            status.set_visible(false);
+            retry.set_visible(false);
+            let Some(term) = search_term(&entry.text()).map(str::to_owned) else {
+                return;
+            };
+            status.set_label("Searching…");
+            status.set_visible(true);
+            let (ctx, latest) = (ctx.clone(), latest.clone());
+            ctx.nav.clone().spawn_on_top(glib::clone!(
+                #[weak]
+                status,
+                #[weak]
+                retry,
+                #[weak]
+                grid,
+                async move {
+                    let Some(session) = ctx.server.session.clone() else {
+                        return;
+                    };
+                    let r = ctx
+                        .nav
+                        .shared
+                        .client
+                        .search(&ctx.server.address, &session.token, &session.user_id, &term)
+                        .await;
+                    if latest.get() != ticket {
+                        return;
+                    }
+                    match r {
+                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &status, &retry),
+                        Ok(items) => {
+                            status.set_visible(items.is_empty());
+                            status.set_label("Nothing found");
+                            for (i, it) in items.iter().enumerate() {
+                                let (c, it2) = (ctx.clone(), it.clone());
+                                let sub = (it.kind == "Episode" && !it.series_name.is_empty())
+                                    .then(|| it.series_name.clone());
+                                let card =
+                                    ctx.card_with(it, sub.as_deref(), move || open_item(&c, &it2));
+                                grid.append(&card);
+                                if let Some(child) = grid.child_at_index(i as i32) {
+                                    child.set_focusable(false);
+                                }
+                            }
+                        }
+                    }
+                }
+            ));
+        }
+    ));
+    entry.connect_changed({
+        let (run, pending) = (run.clone(), pending.clone());
+        move |_| {
+            if let Some(id) = pending.borrow_mut().take() {
+                id.remove();
+            }
+            let (run, pending2) = (run.clone(), pending.clone());
+            let id = glib::timeout_add_local_once(SEARCH_DELAY, move || {
+                pending2.borrow_mut().take();
+                run();
+            });
+            *pending.borrow_mut() = Some(id);
+        }
+    });
+    retry.connect_clicked(move |_| run());
+    focus_later(&entry);
+}
+
 fn status_text(text: &str) -> gtk::Label {
     let l = status_label();
     l.set_label(text);
@@ -897,6 +1052,15 @@ mod tests {
         );
         assert_eq!(card_text(&item("", None, None)).2, "");
         assert_eq!(POSTER_WORKERS, 4, "four posters at a time");
+    }
+
+    /// `BRW-10`: a blank field asks nothing, and the words are trimmed.
+    #[test]
+    fn a_search_term_is_the_trimmed_text_and_blank_is_none() {
+        assert_eq!(search_term("  sev "), Some("sev"));
+        assert_eq!(search_term(""), None);
+        assert_eq!(search_term("   "), None);
+        assert_eq!(SEARCH_DELAY, Duration::from_millis(400));
     }
 
     /// `BRW-8`: an episode card reads `E3 · Title`, with a bar for how far the user got.
