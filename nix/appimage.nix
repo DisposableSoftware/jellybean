@@ -53,6 +53,10 @@ let
     # is then not found. Bind the store itself.
     sed -i 's|strprintf("%s/nix", appdir)|strprintf("%s/nix/store", appdir)|' main.c
     grep -q 'nix_from = strprintf("%s/nix/store", appdir)' main.c
+    # Steam sets LD_PRELOAD (its overlay) and LD_LIBRARY_PATH (its runtime) for the games it
+    # starts. The image has its own libraries, so the host's must not reach them.
+    sed -i 's|^\texecv(exe, argv);|\tunsetenv("LD_PRELOAD");\n\tunsetenv("LD_LIBRARY_PATH");\n\texecv(exe, argv);|' main.c
+    grep -q 'unsetenv("LD_PRELOAD")' main.c
     $CC main.c -o $out/AppRun
   '';
 

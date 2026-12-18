@@ -1,6 +1,6 @@
 #! /usr/bin/env nix-shell
 #! nix-shell -i bash -p wtype jq grim bubblewrap util-linux
-# Spec: PKG-1, PKG-2, PKG-4, PKG-5, PKG-6.
+# Spec: PKG-1, PKG-2, PKG-4, PKG-5, PKG-6, PKG-15.
 # Run from the repo root after `nix build .#appimage` (or with APPIMAGE=path), through
 # headless.sh:  scripts/manual/headless.sh scripts/manual/appimage.sh
 # Starts the AppImage with an empty environment (no Nix on PATH) in a headless sway, with
@@ -66,6 +66,18 @@ check "no user namespaces: one line (PKG-4)" 1 "$(wc -l <<<"$out" | tr -d ' ')"
 # image's overlay mount cannot find a lower /nix/store and must fall back to a bind mount.
 out=$(unshare --user --map-root-user --mount sh -c "mount -t tmpfs none /nix && APPIMAGE_EXTRACT_AND_RUN=1 exec \"$T/Jellybean.AppImage\" --version" 2>&1)
 check "starts on a host with no /nix/store (PKG-1)" "jellybean $VERSION" "$out"
+
+# Steam starts a shortcut with its overlay in LD_PRELOAD and its runtime libraries in
+# LD_LIBRARY_PATH (PKG-15); the image must not load them. A broken libz.so.1 in
+# LD_LIBRARY_PATH stands in for the runtime, and the real overlay is used when Steam is here.
+mkdir -p "$T/badlibs"; echo "not a library" >"$T/badlibs/libz.so.1"
+out=$(LD_LIBRARY_PATH="$T/badlibs" APPIMAGE_EXTRACT_AND_RUN=1 "$T/Jellybean.AppImage" --version 2>&1)
+check "ignores the host's LD_LIBRARY_PATH (PKG-15)" "jellybean $VERSION" "$out"
+OVERLAY=$HOME/.local/share/Steam/ubuntu12_64/gameoverlayrenderer.so
+if [ -f "$OVERLAY" ]; then
+  out=$(LD_PRELOAD="$OVERLAY" APPIMAGE_EXTRACT_AND_RUN=1 "$T/Jellybean.AppImage" --version 2>&1)
+  check "ignores Steam's overlay in LD_PRELOAD (PKG-15)" "jellybean $VERSION" "$out"
+fi
 
 # Through the FUSE mount instead of extract-and-run (PKG-1, PKG-6).
 kill "$PID" 2>/dev/null; sleep 1
