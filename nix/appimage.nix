@@ -48,6 +48,11 @@ let
     sed 's|"cannot unshare"|"cannot create a user namespace (turn on unprivileged user namespaces: kernel.unprivileged_userns_clone=1 and user.max_user_namespaces above 0)"|' \
       ${nix-appimage-src}/appruns/userns-chroot/main.c > main.c
     grep -q "cannot create a user namespace" main.c
+    # Upstream binds $APPDIR/nix (not $APPDIR/nix/store) onto /nix/store when the overlay mount
+    # fails, which it always does on a host with no /nix/store, such as SteamOS: the entry point
+    # is then not found. Bind the store itself.
+    sed -i 's|strprintf("%s/nix", appdir)|strprintf("%s/nix/store", appdir)|' main.c
+    grep -q 'nix_from = strprintf("%s/nix/store", appdir)' main.c
     $CC main.c -o $out/AppRun
   '';
 

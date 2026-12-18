@@ -1,5 +1,5 @@
 #! /usr/bin/env nix-shell
-#! nix-shell -i bash -p wtype jq grim bubblewrap
+#! nix-shell -i bash -p wtype jq grim bubblewrap util-linux
 # Spec: PKG-1, PKG-2, PKG-4, PKG-5, PKG-6.
 # Run from the repo root after `nix build .#appimage` (or with APPIMAGE=path), through
 # headless.sh:  scripts/manual/headless.sh scripts/manual/appimage.sh
@@ -8,6 +8,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 . scripts/manual/lib.sh
 require_no_instance
+VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 
 T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE" "$T/home"
 trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
@@ -60,6 +61,11 @@ out=$(env -i PATH=/nonexistent APPIMAGE_EXTRACT_AND_RUN=1 "$(command -v bwrap)" 
 check "no user namespaces: a non-zero status (PKG-4)" yes "$([ "$rc" != 0 ] && echo yes)"
 check "no user namespaces: the message says what to do (PKG-4)" yes "$(grep -q "turn on unprivileged user namespaces" <<<"$out" && echo yes)"
 check "no user namespaces: one line (PKG-4)" 1 "$(wc -l <<<"$out" | tr -d ' ')"
+
+# A host with no Nix store, like SteamOS (PKG-1): /nix is hidden under a tmpfs, so the
+# image's overlay mount cannot find a lower /nix/store and must fall back to a bind mount.
+out=$(unshare --user --map-root-user --mount sh -c "mount -t tmpfs none /nix && APPIMAGE_EXTRACT_AND_RUN=1 exec \"$T/Jellybean.AppImage\" --version" 2>&1)
+check "starts on a host with no /nix/store (PKG-1)" "jellybean $VERSION" "$out"
 
 # Through the FUSE mount instead of extract-and-run (PKG-1, PKG-6).
 kill "$PID" 2>/dev/null; sleep 1
