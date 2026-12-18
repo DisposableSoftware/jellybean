@@ -7,7 +7,7 @@ pending until DIR/approve exists. The password sign-in takes jellyfan / secret. 
 Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
-byte ranges; DIR/fail-playback makes PlaybackInfo answer 500. A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
+byte ranges (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
 import http.server, json, os, re, struct, sys, zlib
 
@@ -67,7 +67,7 @@ class H(http.server.BaseHTTPRequestHandler):
 
     def serve_video(self):
         path = os.path.join(d, "video.mkv")
-        if not os.path.exists(path):
+        if not os.path.exists(path) or os.path.exists(os.path.join(d, "hide-video")):
             self.reply(404)
             return
         size = os.path.getsize(path)

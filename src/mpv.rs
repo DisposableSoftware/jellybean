@@ -70,6 +70,7 @@ const FORMAT_NODE: c_int = 6;
 const FORMAT_NODE_ARRAY: c_int = 7;
 
 const EV_SHUTDOWN: c_int = 1;
+const EV_COMMAND_REPLY: c_int = 5;
 const EV_END_FILE: c_int = 7;
 const EV_FILE_LOADED: c_int = 8;
 const EV_PROPERTY_CHANGE: c_int = 22;
@@ -95,7 +96,9 @@ unsafe extern "C" {
     ) -> c_int;
     #[cfg(test)]
     fn mpv_set_property_string(h: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
+    #[cfg(test)]
     fn mpv_command(h: *mut Handle, args: *const *const c_char) -> c_int;
+    fn mpv_command_async(h: *mut Handle, userdata: u64, args: *const *const c_char) -> c_int;
     fn mpv_observe_property(
         h: *mut Handle,
         userdata: u64,
@@ -162,6 +165,8 @@ pub enum Value {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     FileLoaded,
+    /// The answer to a `command_async` made with this id: 0 or an error code.
+    Reply(u64, i32),
     EndFile(EndReason),
     Property(String, Value),
     Shutdown,
@@ -278,12 +283,24 @@ impl Mpv {
         Ok(mpv)
     }
 
+    #[cfg(test)]
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
         let owned: Vec<CString> = args.iter().map(|a| c(a)).collect();
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|s| s.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: a NULL-terminated array of NUL-terminated strings that outlive the call.
         let r = unsafe { mpv_command(self.h, ptrs.as_ptr()) };
+        if r < 0 { Err(error_text(r)) } else { Ok(()) }
+    }
+
+    /// Starts a command and returns at once, so the main loop never waits on libmpv's core
+    /// thread (it can sit in an audio device's start-up). The answer is `Event::Reply(id, _)`.
+    pub fn command_async(&self, id: u64, args: &[&str]) -> Result<(), String> {
+        let owned: Vec<CString> = args.iter().map(|a| c(a)).collect();
+        let mut ptrs: Vec<*const c_char> = owned.iter().map(|s| s.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+        // SAFETY: as in `command`; mpv copies the arguments before it returns.
+        let r = unsafe { mpv_command_async(self.h, id, ptrs.as_ptr()) };
         if r < 0 { Err(error_text(r)) } else { Ok(()) }
     }
 
@@ -344,6 +361,7 @@ impl Mpv {
             EV_NONE => return None,
             EV_SHUTDOWN => Event::Shutdown,
             EV_FILE_LOADED => Event::FileLoaded,
+            EV_COMMAND_REPLY => Event::Reply(ev.reply_userdata, ev.error),
             EV_END_FILE => {
                 // SAFETY: an end-file event carries an mpv_event_end_file.
                 let e = unsafe { &*(ev.data as *const RawEndFile) };
@@ -486,11 +504,16 @@ impl Mpv {
 impl Drop for Mpv {
     fn drop(&mut self) {
         // SAFETY: the render context (if any) must have been freed with its GL context
-        // current; the handle is destroyed once, after its callbacks are removed.
-        unsafe {
-            mpv_set_wakeup_callback(self.h, None, std::ptr::null_mut());
-            mpv_terminate_destroy(self.h);
-        }
+        // current; the callbacks are removed before the handle goes.
+        unsafe { mpv_set_wakeup_callback(self.h, None, std::ptr::null_mut()) };
+        // Shutting down waits for the core thread, which can be inside an audio device;
+        // a thread waits instead of the main loop. A libmpv handle may be used from any
+        // thread.
+        let h = self.h as usize;
+        std::thread::spawn(move || {
+            // SAFETY: the handle is destroyed once, here.
+            unsafe { mpv_terminate_destroy(h as *mut Handle) }
+        });
     }
 }
 

@@ -22,18 +22,16 @@ for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
 PORT=$(cat "$FAKE/port")
 touch "$FAKE/no-qc"
 
-launch "$T/cfg"; sleep 1.5
+mkdir -p "$XDG_STATE_HOME/jellybean"
+printf '[device]\nid=browse-check\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$XDG_STATE_HOME/jellybean/accounts.ini"
+
+launch "$T/cfg"; sleep 2
 check "a fullscreen window takes the whole output (WIN-7)" "$res" "$(active '"\(.size[0]) \(.size[1])"')"
 shot "$OUT/browse-0-servers.png"
 
-keys -k Return; sleep 0.5
-keys -k Return; sleep 0.5
-keys "127.0.0.1:$PORT"; keys -k Return
-for _ in $(seq 50); do grep -q "GET /QuickConnect/Enabled" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
-sleep 3
-keys "jellyfan"; keys -k Return
-keys "secret"; keys -k Return
-sleep 4
+keys -k Return                     # the saved server: its home screen
+for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
+sleep 2
 shot "$OUT/browse-1-home.png"
 check "Continue Watching and the libraries were asked for (BRW-1)" 2 "$(grep -cE 'GET /(UserItems/Resume|UserViews)\?userId=U1' "$FAKE/log")"
 check "posters were fetched with the token (BRW-3)" yes "$(grep -E 'GET /Items/t[0-9]+/Images/Primary\?maxWidth=400 .*Token="TOK"' "$FAKE/log" | head -1 | grep -q . && echo yes)"
@@ -42,9 +40,10 @@ keys -k Right; keys -k Right
 shot "$OUT/browse-2-focus.png"
 keys -k Return; sleep 1.2
 shot "$OUT/browse-3-title.png"
-keys -k Return; sleep 0.5
+keys -k Return; sleep 2.5          # Play: the fake has no video here, so the error screen
 shot "$OUT/browse-4-play.png"
-keys -k Escape; sleep 0.8
+keys -k Escape; sleep 0.8          # back from the player
+keys -k Escape; sleep 0.8          # back from the title
 
 keys -k Down; sleep 0.4
 keys -k Return; sleep 3

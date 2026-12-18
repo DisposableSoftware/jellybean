@@ -127,7 +127,11 @@ pub fn add_input_actions(
     );
     actions.push(
         gio::ActionEntry::builder("back")
-            .activate(move |_: &gtk::ApplicationWindow, _, _| on_back())
+            .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                if !player::dispatch(Action::Back) {
+                    on_back();
+                }
+            })
             .build(),
     );
     actions.push(

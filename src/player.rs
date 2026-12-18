@@ -1,10 +1,11 @@
-//! The player screen (`PLAY-1` to `PLAY-4`): libmpv draws into a `GtkGLArea`, the
+//! The player screen (`PLAY-1` to `PLAY-11`): libmpv draws into a `GtkGLArea`, the
 //! Jellyfin server says how to play, and the playback keys act on it.
 
 use crate::accounts::Server;
-use crate::jellyfin::{Error, Item, PlayInfo, Report, ReportKind};
+use crate::jellyfin::{Error, Item, PlayInfo, Report, ReportKind, StreamKind};
 use crate::mpv::{EndReason, Event, Mpv, Value, WatchGuard};
 use crate::screens::{self, Nav};
+use crate::{keys, tracks};
 use gtk::glib::translate::ToGlibPtr;
 use gtk::{gdk, glib, prelude::*};
 use std::cell::{Cell, RefCell};
@@ -21,6 +22,8 @@ pub const PROGRESS_SECONDS: u64 = 10;
 /// A saved position this close to the start counts as none (`PLAY-5`).
 pub const RESUME_MIN_SECONDS: f64 = 10.0;
 const TICKS: f64 = 10_000_000.0;
+/// The id of the `loadfile` command, to read its answer.
+const LOAD: u64 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -30,6 +33,7 @@ pub enum Action {
     Next,
     Previous,
     Accept,
+    Back,
     Options,
 }
 
@@ -37,17 +41,12 @@ thread_local! {
     static CURRENT: RefCell<Option<Rc<Player>>> = const { RefCell::new(None) };
 }
 
-/// Sends a key's action to the player on screen. False when no player is open, so the
-/// key does its other job (`KEY-8`).
+/// Sends a key's action to the player on screen. False when no player is open, or when the
+/// player leaves the key to its usual job (`accept` on a button, `back` out of the
+/// screen), so the other keys do nothing elsewhere (`KEY-8`).
 pub fn dispatch(action: Action) -> bool {
     let player = CURRENT.with(|c| c.borrow().clone());
-    match player {
-        Some(p) => {
-            p.act(action);
-            true
-        }
-        None => false,
-    }
+    player.is_some_and(|p| p.act(action))
 }
 
 /// The options libmpv starts with (`PLAY-3`): hardware decoding on, and nothing of mpv's
@@ -56,6 +55,13 @@ pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
     vec![
         ("config", "no"),
         ("load-scripts", "no"),
+        ("load-stats-overlay", "no"),
+        ("load-console", "no"),
+        ("load-commands", "no"),
+        ("load-select", "no"),
+        ("load-positioning", "no"),
+        ("load-context-menu", "no"),
+        ("load-auto-profiles", "no"),
         ("osc", "no"),
         ("input-default-bindings", "no"),
         ("input-vo-keyboard", "no"),
@@ -70,6 +76,19 @@ pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
         ("audio-file-auto", "no"),
         ("audio-display", "no"),
     ]
+}
+
+/// `mpv_options` plus what tests set in the environment: `JELLYBEAN_MPV_AO` is mpv's `ao`,
+/// for a machine with no sound server.
+pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut o: Vec<(String, String)> = mpv_options()
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+    if let Some(ao) = env("JELLYBEAN_MPV_AO").filter(|v| !v.is_empty()) {
+        o.push(("ao".into(), ao));
+    }
+    o
 }
 
 /// Where `Resume` starts: the saved position of a title that is not watched, and nothing
@@ -120,21 +139,58 @@ pub fn overlay_visible(paused: bool, since_key: Option<Duration>) -> bool {
     paused || since_key.is_some_and(|d| d < Duration::from_millis(OVERLAY_MS))
 }
 
-/// Makes every request libmpv sends carry the session header (`PLAY-2`).
+/// The session is asked not to idle only while the video runs (`PLAY-9`).
+pub fn should_inhibit(started: bool, paused: bool, closed: bool) -> bool {
+    started && !paused && !closed
+}
+
 /// A string list set from nodes keeps the header whole: as text, mpv would split it at
 /// every comma, and the header has commas.
 pub fn set_auth_header(mpv: &Mpv, header: &str) -> Result<(), String> {
     mpv.set_string_list("http-header-fields", &[&format!("Authorization: {header}")])
 }
 
+/// What the error screen says when libmpv fails (`PLAY-10`).
+pub fn mpv_failure_reason(code: i32) -> String {
+    match code {
+        -13 => "The file couldn't be opened".into(),
+        -14 => "There is no sound output".into(),
+        -15 => "There is no video output".into(),
+        -16 | -17 => "The player doesn't know this file's format".into(),
+        _ => crate::mpv::error_text(code),
+    }
+}
+
+/// The hint line of the overlay (`PLAY-11`): the keys bound now, and what they do.
+pub fn hint_texts(label: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
+    let keyed = |names: &[&str], text: &str| {
+        let found: Vec<String> = names.iter().filter_map(|n| label(n)).collect();
+        if found.is_empty() {
+            text.to_owned()
+        } else {
+            format!("{}  {text}", found.join(" / "))
+        }
+    };
+    vec![
+        keyed(&["play-pause"], "Play/Pause"),
+        keyed(&["seek-back", "seek-forward"], "Seek"),
+        keyed(&["options"], "Audio & subtitles"),
+        keyed(&["back"], "Back"),
+    ]
+}
+
 pub struct Player {
     mpv: RefCell<Mpv>,
     area: gtk::GLArea,
+    layers: gtk::Overlay,
     overlay: gtk::Box,
     bar: gtk::ProgressBar,
     times: gtk::Label,
     state: gtk::Label,
-    note: gtk::Label,
+    picker: RefCell<Option<gtk::ScrolledWindow>>,
+    error: RefCell<Option<gtk::Box>>,
+    item: Item,
+    start_seconds: f64,
     position: Cell<f64>,
     duration: Cell<f64>,
     paused: Cell<bool>,
@@ -143,7 +199,8 @@ pub struct Player {
     info: RefCell<Option<PlayInfo>>,
     started: Cell<bool>,
     ended: Cell<bool>,
-    failed: Cell<bool>,
+    closed: Cell<bool>,
+    inhibit: Cell<u32>,
     last_report: Cell<Instant>,
     audio: Cell<Option<i64>>,
     subtitle: Cell<Option<i64>>,
@@ -163,6 +220,56 @@ fn wl_display(display: &gdk::Display) -> *mut c_void {
     } else {
         std::ptr::null_mut()
     }
+}
+
+fn focus_later(w: &impl IsA<gtk::Widget>) {
+    let w = w.clone().upcast::<gtk::Widget>();
+    glib::idle_add_local_once(move || screens::focus_visibly(&w));
+}
+
+/// `Can't play <title>`, the reason, and `Try again` (when there is something to retry) and
+/// `Back` (`PLAY-10`).
+fn error_box(nav: &Rc<Nav>, title: &str, reason: &str, retry: Option<Box<dyn Fn()>>) -> gtk::Box {
+    let b = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(18)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["player-picker"])
+        .build();
+    b.append(
+        &gtk::Label::builder()
+            .label(format!("Can't play {title}"))
+            .css_classes(["title-2"])
+            .build(),
+    );
+    if !reason.is_empty() {
+        b.append(
+            &gtk::Label::builder()
+                .label(reason)
+                .wrap(true)
+                .max_width_chars(50)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+    }
+    let back = gtk::Button::with_label("Back");
+    back.connect_clicked({
+        let nav = nav.clone();
+        move |_| nav.back()
+    });
+    let first: gtk::Button = match retry {
+        Some(retry) => {
+            let again = gtk::Button::with_label("Try again");
+            again.connect_clicked(move |_| retry());
+            b.append(&again);
+            again
+        }
+        None => back.clone(),
+    };
+    b.append(&back);
+    focus_later(&first);
+    b
 }
 
 /// Opens the player on `item` from `start_seconds` (`PLAY-1`). `on_close` runs once the
@@ -194,10 +301,19 @@ pub fn play(
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     row.append(&times);
     row.append(&state);
-    let note = gtk::Label::builder()
-        .halign(gtk::Align::Start)
-        .css_classes(["dim-label"])
+    let hints = gtk::Box::builder()
+        .spacing(24)
+        .halign(gtk::Align::Center)
+        .css_classes(["hint-bar"])
         .build();
+    for text in hint_texts(&keys::label) {
+        hints.append(
+            &gtk::Label::builder()
+                .label(text)
+                .css_classes(["dim-label"])
+                .build(),
+        );
+    }
     let overlay = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(12)
@@ -208,7 +324,7 @@ pub fn play(
         title.upcast_ref::<gtk::Widget>(),
         bar.upcast_ref(),
         row.upcast_ref(),
-        note.upcast_ref(),
+        hints.upcast_ref(),
     ] {
         overlay.append(w);
     }
@@ -218,10 +334,15 @@ pub fn play(
         .build();
     layers.add_overlay(&overlay);
 
-    let mpv = match Mpv::new(&mpv_options()) {
+    let options = mpv_options_with(&|k| std::env::var(k).ok());
+    let options: Vec<(&str, &str)> = options
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    let mpv = match Mpv::new(&options) {
         Ok(m) => m,
         Err(e) => {
-            note.set_label(&e);
+            layers.add_overlay(&error_box(nav, &item.name, &e, None));
             nav.push(&layers, Vec::new(), Vec::new(), None);
             return;
         }
@@ -229,11 +350,15 @@ pub fn play(
     let player = Rc::new(Player {
         mpv: RefCell::new(mpv),
         area: area.clone(),
+        layers: layers.clone(),
         overlay,
         bar,
         times,
         state,
-        note,
+        picker: RefCell::new(None),
+        error: RefCell::new(None),
+        item: item.clone(),
+        start_seconds,
         position: Cell::new(0.0),
         duration: Cell::new(0.0),
         paused: Cell::new(false),
@@ -242,7 +367,8 @@ pub fn play(
         info: RefCell::new(None),
         started: Cell::new(false),
         ended: Cell::new(false),
-        failed: Cell::new(false),
+        closed: Cell::new(false),
+        inhibit: Cell::new(0),
         last_report: Cell::new(Instant::now()),
         audio: Cell::new(None),
         subtitle: Cell::new(None),
@@ -250,7 +376,7 @@ pub fn play(
         nav: nav.clone(),
         server: server.clone(),
     });
-    for name in ["time-pos", "duration", "pause"] {
+    for name in ["time-pos", "duration", "pause", "track-list/count"] {
         player.mpv.borrow().observe(name, 1);
     }
     let weak = Rc::downgrade(&player);
@@ -305,15 +431,13 @@ pub fn play(
     });
 
     CURRENT.with(|c| *c.borrow_mut() = Some(player.clone()));
+    nav.shared.updater.set_playing(true);
     nav.push(&layers, Vec::new(), Vec::new(), None);
-    let item = item.clone();
     nav.spawn_on_top(glib::clone!(
         #[strong]
         player,
-        #[strong]
-        item,
         async move {
-            player.start(&item, start_seconds).await;
+            player.start(start_seconds).await;
         }
     ));
     nav.spawn_on_top(glib::clone!(
@@ -330,26 +454,27 @@ pub fn play(
 }
 
 impl Player {
-    async fn start(self: &Rc<Self>, item: &Item, start_seconds: f64) {
+    async fn start(self: &Rc<Self>, start_seconds: f64) {
         let Some(session) = self.server.session.clone() else {
             return;
         };
         let client = &self.nav.shared.client;
-        let ticks = (start_seconds * 10_000_000.0) as i64;
+        let ticks = (start_seconds * TICKS) as i64;
         let info = client
             .playback_info(
                 &self.server.address,
                 &session.token,
                 &session.user_id,
-                &item.id,
+                &self.item.id,
                 ticks,
             )
             .await;
         match info {
             Ok(info) => {
                 let header = client.auth_header(Some(&session.token));
-                self.audio.set(info.default_audio);
-                self.subtitle.set(info.default_subtitle);
+                let (audio, subtitle) = tracks::first_choice(&info);
+                self.audio.set(audio);
+                self.subtitle.set(subtitle);
                 let loaded = self.load(&info, &header, start_seconds);
                 *self.info.borrow_mut() = Some(info);
                 if let Err(e) = loaded {
@@ -370,12 +495,48 @@ impl Player {
         } else {
             ""
         };
-        mpv.command(&["loadfile", &info.url, "replace", "-1", opts])
+        mpv.command_async(LOAD, &["loadfile", &info.url, "replace", "-1", opts])
     }
 
-    fn fail(&self, text: &str) {
-        self.note.set_label(text);
-        self.show_overlay();
+    /// The error screen (`PLAY-10`). The server hears that playback failed when it had
+    /// started, and a retry keeps the position.
+    fn fail(self: &Rc<Self>, reason: &str) {
+        if self.error.borrow().is_some() {
+            return;
+        }
+        if self.started.replace(false)
+            && let Some(report) = self.report_for(true, self.position.get())
+        {
+            self.send_stopped(report, None);
+        }
+        let _ = self.mpv.borrow().command_async(0, &["stop"]);
+        self.update_inhibit();
+        self.close_picker();
+        let weak = Rc::downgrade(self);
+        let retry: Box<dyn Fn()> = Box::new(move || {
+            if let Some(p) = weak.upgrade() {
+                p.retry();
+            }
+        });
+        let b = error_box(&self.nav, &self.item.name, reason, Some(retry));
+        self.layers.add_overlay(&b);
+        *self.error.borrow_mut() = Some(b);
+    }
+
+    fn retry(self: &Rc<Self>) {
+        if let Some(b) = self.error.borrow_mut().take() {
+            self.layers.remove_overlay(&b);
+        }
+        let from = if self.position.get() >= RESUME_MIN_SECONDS {
+            self.position.get()
+        } else {
+            self.start_seconds
+        };
+        *self.info.borrow_mut() = None;
+        let me = self.clone();
+        self.nav.spawn_on_top(async move {
+            me.start(from).await;
+        });
     }
 
     fn wake(self: &Rc<Self>) {
@@ -386,17 +547,20 @@ impl Player {
                 Event::Property(name, value) => self.property(&name, value),
                 Event::FileLoaded => {
                     self.started.set(true);
+                    self.add_external_subtitles();
+                    self.apply_tracks();
+                    self.update_inhibit();
                     self.report(ReportKind::Start);
+                }
+                Event::Reply(LOAD, code) if code < 0 => {
+                    self.fail(&mpv_failure_reason(code));
                 }
                 Event::EndFile(EndReason::Eof) => {
                     self.ended.set(true);
                     self.nav.back();
                 }
                 Event::EndFile(EndReason::Error(code)) => {
-                    self.fail(&format!(
-                        "Can't play this: {}",
-                        crate::mpv::error_text(code)
-                    ));
+                    self.fail(&mpv_failure_reason(code));
                 }
                 _ => {}
             }
@@ -416,10 +580,15 @@ impl Player {
         match (name, value) {
             ("time-pos", Value::Double(v)) => self.position.set(v),
             ("duration", Value::Double(v)) => self.duration.set(v),
+            ("track-list/count", _) => {
+                self.apply_tracks();
+                return;
+            }
             ("pause", Value::Flag(p)) => {
                 let changed = self.paused.replace(p) != p;
                 self.state.set_label(if p { "Paused" } else { "" });
                 self.refresh_overlay();
+                self.update_inhibit();
                 if changed {
                     self.report(ReportKind::Progress);
                 }
@@ -437,6 +606,136 @@ impl Player {
         } else {
             0.0
         });
+    }
+
+    /// External subtitle files, added in the background after the file's own tracks
+    /// (`PLAY-6`); the choice is applied when their tracks appear.
+    fn add_external_subtitles(&self) {
+        let info = self.info.borrow();
+        let Some(info) = info.as_ref() else { return };
+        let mpv = self.mpv.borrow();
+        for s in tracks::in_mpv_order(&info.streams, StreamKind::Subtitle) {
+            if let Some(url) = &s.external_url {
+                let _ = mpv.command_async(0, &["sub-add", url, "auto"]);
+            }
+        }
+    }
+
+    /// Plays the chosen audio track and subtitles (`PLAY-6`).
+    fn apply_tracks(&self) {
+        if !self.started.get() {
+            return;
+        }
+        let info = self.info.borrow();
+        let Some(info) = info.as_ref() else { return };
+        let mpv = self.mpv.borrow();
+        if let Some(id) = self
+            .audio
+            .get()
+            .and_then(|i| tracks::mpv_id(&info.streams, StreamKind::Audio, i))
+        {
+            let _ = mpv.command_async(0, &["set", "aid", &id.to_string()]);
+        }
+        match self.subtitle.get() {
+            None => {
+                let _ = mpv.command_async(0, &["set", "sid", "no"]);
+            }
+            Some(i) => {
+                if let Some(id) = tracks::mpv_id(&info.streams, StreamKind::Subtitle, i) {
+                    let _ = mpv.command_async(0, &["set", "sid", &id.to_string()]);
+                }
+            }
+        }
+    }
+
+    fn choice_button(label: &str, current: bool) -> gtk::Button {
+        let b = gtk::Button::with_label(&format!("{} {label}", if current { "•" } else { " " }));
+        if let Some(l) = b.child().and_downcast::<gtk::Label>() {
+            l.set_xalign(0.0);
+        }
+        b
+    }
+
+    /// The audio and subtitle lists (`PLAY-6`).
+    fn open_picker(self: &Rc<Self>) {
+        let info = self.info.borrow().clone();
+        let Some(info) = info else { return };
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let mut focus: Option<gtk::Button> = None;
+        let heading = |t: &str| {
+            gtk::Label::builder()
+                .label(t)
+                .halign(gtk::Align::Start)
+                .css_classes(["heading", "dim-label"])
+                .build()
+        };
+        list.append(&heading("Audio"));
+        for s in tracks::in_mpv_order(&info.streams, StreamKind::Audio) {
+            let current = self.audio.get() == Some(s.index);
+            let b = Self::choice_button(&tracks::label(s), current);
+            let (weak, index) = (Rc::downgrade(self), s.index);
+            b.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.audio.set(Some(index));
+                    p.chosen();
+                }
+            });
+            if current || focus.is_none() {
+                focus = Some(b.clone());
+            }
+            list.append(&b);
+        }
+        list.append(&heading("Subtitles"));
+        let mut entries: Vec<(String, Option<i64>)> = vec![("Off".to_owned(), None)];
+        entries.extend(
+            tracks::in_mpv_order(&info.streams, StreamKind::Subtitle)
+                .into_iter()
+                .map(|s| (tracks::label(s), Some(s.index))),
+        );
+        for (text, index) in entries {
+            let current = self.subtitle.get() == index;
+            let b = Self::choice_button(&text, current);
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.subtitle.set(index);
+                    p.chosen();
+                }
+            });
+            if current && self.subtitle.get().is_some() {
+                focus = Some(b.clone());
+            }
+            list.append(&b);
+        }
+        let max = (self.layers.height() * 8 / 10).max(200);
+        let scroller = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .propagate_natural_width(true)
+            .max_content_height(max)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .css_classes(["player-picker"])
+            .build();
+        self.layers.add_overlay(&scroller);
+        *self.picker.borrow_mut() = Some(scroller);
+        if let Some(f) = focus {
+            focus_later(&f);
+        }
+    }
+
+    fn close_picker(&self) {
+        if let Some(p) = self.picker.borrow_mut().take() {
+            self.layers.remove_overlay(&p);
+        }
+    }
+
+    /// A track was picked: it plays at once, the server hears, the list closes.
+    fn chosen(&self) {
+        self.apply_tracks();
+        self.report(ReportKind::Progress);
+        self.close_picker();
     }
 
     fn report_for(&self, failed: bool, position: f64) -> Option<Report> {
@@ -475,29 +774,11 @@ impl Player {
         });
     }
 
-    fn tick(&self) {
-        if self.started.get() && progress_due(self.last_report.get().elapsed()) {
-            self.report(ReportKind::Progress);
-        }
-    }
-
-    /// The screen is gone: tell the server playback stopped, twice if the first try
-    /// fails, then let the screen below refresh (`PLAY-7`).
-    fn close(&self) {
-        let on_close = self.on_close.borrow_mut().take();
-        let position = if self.ended.get() {
-            self.duration.get()
-        } else {
-            self.position.get()
-        };
-        let report = if self.started.get() {
-            self.report_for(self.failed.get(), position)
-        } else {
-            None
-        };
+    /// `Stopped`, tried twice (`PLAY-7`), then `then`.
+    fn send_stopped(&self, report: Report, then: Option<Box<dyn FnOnce()>>) {
         let (shared, server) = (self.nav.shared.clone(), self.server.clone());
         glib::spawn_future_local(async move {
-            if let (Some(report), Some(s)) = (report, &server.session) {
+            if let Some(s) = &server.session {
                 let _ = retry_once(|| {
                     shared
                         .client
@@ -505,10 +786,63 @@ impl Player {
                 })
                 .await;
             }
-            if let Some(f) = on_close {
+            if let Some(f) = then {
                 f();
             }
         });
+    }
+
+    fn tick(&self) {
+        if self.started.get() && progress_due(self.last_report.get().elapsed()) {
+            self.report(ReportKind::Progress);
+        }
+    }
+
+    /// Asks the session not to idle while the video runs (`PLAY-9`).
+    fn update_inhibit(&self) {
+        let want = should_inhibit(self.started.get(), self.paused.get(), self.closed.get());
+        let Some(app) = self.nav.window().and_then(|w| w.application()) else {
+            return;
+        };
+        let cookie = self.inhibit.get();
+        if want && cookie == 0 {
+            let c = app.inhibit(
+                self.nav.window().as_ref(),
+                gtk::ApplicationInhibitFlags::IDLE,
+                Some("Playing a video"),
+            );
+            self.inhibit.set(c);
+        } else if !want && cookie != 0 {
+            app.uninhibit(cookie);
+            self.inhibit.set(0);
+        }
+    }
+
+    /// The screen is gone: tell the server playback stopped, then let the screen below
+    /// refresh (`PLAY-7`).
+    fn close(&self) {
+        self.closed.set(true);
+        self.nav.shared.updater.set_playing(false);
+        self.update_inhibit();
+        let on_close = self.on_close.borrow_mut().take();
+        let position = if self.ended.get() {
+            self.duration.get()
+        } else {
+            self.position.get()
+        };
+        let report = if self.started.get() {
+            self.report_for(false, position)
+        } else {
+            None
+        };
+        match report {
+            Some(r) => self.send_stopped(r, on_close),
+            None => {
+                if let Some(f) = on_close {
+                    f();
+                }
+            }
+        }
     }
 
     fn show_overlay(&self) {
@@ -522,12 +856,44 @@ impl Player {
             .set_visible(overlay_visible(self.paused.get(), since));
     }
 
-    fn act(&self, action: Action) {
-        let mpv = self.mpv.borrow();
+    /// True when the key was used here (`dispatch`).
+    fn act(self: &Rc<Self>, action: Action) -> bool {
+        let list_open = self.picker.borrow().is_some();
+        let failed = self.error.borrow().is_some();
         match action {
+            Action::Accept => {
+                if list_open || failed {
+                    return false;
+                }
+                if self.overlay.is_visible() && !self.paused.get() {
+                    self.last_key.set(None);
+                    self.refresh_overlay();
+                } else {
+                    self.show_overlay();
+                }
+                true
+            }
+            Action::Back => {
+                if list_open {
+                    self.close_picker();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ if failed => true,
+            Action::Options => {
+                if list_open {
+                    self.close_picker();
+                } else {
+                    self.open_picker();
+                }
+                true
+            }
             Action::PlayPause => {
-                let _ = mpv.command(&["cycle", "pause"]);
+                let _ = self.mpv.borrow().command_async(0, &["cycle", "pause"]);
                 self.show_overlay();
+                true
             }
             Action::SeekBack | Action::SeekForward => {
                 let delta = if action == Action::SeekBack {
@@ -536,20 +902,16 @@ impl Player {
                     SEEK_SECONDS
                 };
                 let target = seek_target(self.position.get(), delta, self.duration.get());
-                let _ = mpv.command(&["seek", &format!("{target:.3}"), "absolute"]);
+                let _ = self
+                    .mpv
+                    .borrow()
+                    .command_async(0, &["seek", &format!("{target:.3}"), "absolute"]);
                 self.position.set(target);
                 self.show_overlay();
                 self.report(ReportKind::Progress);
+                true
             }
-            Action::Accept => {
-                if self.overlay.is_visible() && !self.paused.get() {
-                    self.last_key.set(None);
-                    self.refresh_overlay();
-                } else {
-                    self.show_overlay();
-                }
-            }
-            Action::Next | Action::Previous | Action::Options => {}
+            Action::Next | Action::Previous => true,
         }
     }
 }
@@ -636,6 +998,12 @@ mod tests {
             ("osc", "no"),
             ("input-default-bindings", "no"),
             ("input-vo-keyboard", "no"),
+            ("load-stats-overlay", "no"),
+            ("load-console", "no"),
+            ("load-commands", "no"),
+            ("load-select", "no"),
+            ("load-positioning", "no"),
+            ("load-context-menu", "no"),
             ("hwdec", "auto-safe"),
             ("vo", "libmpv"),
         ] {
@@ -679,5 +1047,91 @@ mod header_tests {
         let req = got.join().unwrap();
         assert!(req.starts_with("GET /Videos/x/stream "), "{req}");
         assert!(req.contains(&format!("Authorization: {header}")), "{req}");
+    }
+}
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+
+    #[test]
+    fn a_test_can_pick_the_audio_output_through_the_environment() {
+        let none = mpv_options_with(&|_| None);
+        assert!(
+            none.iter().all(|(k, _)| k != "ao"),
+            "the default is mpv's own choice"
+        );
+        let null = mpv_options_with(&|k| (k == "JELLYBEAN_MPV_AO").then(|| "null".to_owned()));
+        assert!(null.contains(&("ao".to_owned(), "null".to_owned())));
+        assert!(
+            mpv_options_with(&|_| Some(String::new()))
+                .iter()
+                .all(|(k, _)| k != "ao")
+        );
+    }
+
+    #[test]
+    fn the_player_keys_do_nothing_when_no_player_is_open() {
+        for a in [
+            Action::PlayPause,
+            Action::SeekBack,
+            Action::SeekForward,
+            Action::Next,
+            Action::Previous,
+            Action::Accept,
+            Action::Back,
+            Action::Options,
+        ] {
+            assert!(!dispatch(a), "{a:?}");
+        }
+    }
+
+    #[test]
+    fn the_session_may_idle_unless_the_video_runs() {
+        assert!(should_inhibit(true, false, false));
+        assert!(!should_inhibit(false, false, false), "nothing loaded");
+        assert!(!should_inhibit(true, true, false), "paused");
+        assert!(!should_inhibit(true, false, true), "the screen is gone");
+    }
+
+    #[test]
+    fn the_failures_read_in_plain_words() {
+        assert_eq!(mpv_failure_reason(-13), "The file couldn't be opened");
+        assert_eq!(mpv_failure_reason(-14), "There is no sound output");
+        assert_eq!(
+            crate::jellyfin::Error::NotPlayable.describe("Fake"),
+            "The server can't play this file"
+        );
+        assert_eq!(
+            crate::jellyfin::Error::Unreachable.describe("Fake"),
+            "Can't reach Fake"
+        );
+        assert!(!mpv_failure_reason(-20).is_empty());
+    }
+
+    #[test]
+    fn the_hint_line_names_what_the_keys_do() {
+        let with = |n: &str| match n {
+            "play-pause" => Some("Space".to_owned()),
+            "seek-back" => Some("Ctrl+Left".to_owned()),
+            "seek-forward" => Some("Ctrl+Right".to_owned()),
+            "options" => Some("O".to_owned()),
+            "back" => Some("Esc".to_owned()),
+            _ => None,
+        };
+        assert_eq!(
+            hint_texts(&with),
+            [
+                "Space  Play/Pause",
+                "Ctrl+Left / Ctrl+Right  Seek",
+                "O  Audio & subtitles",
+                "Esc  Back"
+            ]
+        );
+        assert_eq!(
+            hint_texts(&|_| None),
+            ["Play/Pause", "Seek", "Audio & subtitles", "Back"],
+            "a key with no label still has its words"
+        );
     }
 }

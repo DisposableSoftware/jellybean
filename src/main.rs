@@ -19,6 +19,7 @@ mod spec_tests;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod tracks;
 #[cfg(test)]
 mod ui_tests;
 mod window;

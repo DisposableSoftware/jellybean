@@ -62,6 +62,8 @@ window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px;
 window.jellybean .player {{ background: #000000; }}
 window.jellybean .player-overlay {{ background: rgba(24, 24, 37, 0.88); padding: {pad}px; }}
 window.jellybean .player-overlay label.player-title {{ font-size: {t2}px; font-weight: 800; }}
+window.jellybean .player-picker {{ background: rgba(24, 24, 37, 0.94); padding: {pad}px; border-radius: {br}px; }}
+window.jellybean .player-picker button {{ min-width: {pw2}px; }}
 "#,
         body = p(20.0),
         small = p(16.0),
@@ -80,6 +82,7 @@ window.jellybean .player-overlay label.player-title {{ font-size: {t2}px; font-w
         pr = p(12.0),
         pb = p(10.0),
         pad = p(32.0),
+        pw2 = p(520.0),
     )
 }
 
