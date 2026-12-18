@@ -366,6 +366,7 @@ pub fn server_list(nav: &Rc<Nav>) {
     let status = note("");
     page.append(&status);
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    rows.add_css_class("focus-room");
     let servers = nav.shared.accounts.borrow().servers.clone();
     let mut first = None;
     for server in &servers {
@@ -587,6 +588,7 @@ fn add_server(nav: &Rc<Nav>) {
     let found_label = note("Looking for servers on this network…");
     page.append(&found_label);
     let found_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    found_box.add_css_class("focus-room");
     page.append(&scrolled(&found_box));
     let enter = text_button("Enter address");
     enter.connect_clicked(glib::clone!(

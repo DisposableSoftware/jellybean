@@ -36,6 +36,7 @@ window.jellybean label.title-2 {{ font-size: {t2}px; font-weight: 800; }}
 window.jellybean label.heading {{ font-size: {body}px; font-weight: 700; }}
 window.jellybean label.row-title {{ font-size: {t3}px; font-weight: 800; }}
 window.jellybean scrolledwindow, window.jellybean viewport {{ background: transparent; }}
+window.jellybean .focus-room {{ padding: {room}px; }}
 window.jellybean .hint-bar label {{ font-size: {small}px; color: @subtext0; }}
 
 window.jellybean button {{
@@ -68,6 +69,7 @@ window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px;
         bp = p(28.0),
         br = p(16.0),
         cp = p(8.0),
+        room = p(8.0),
         ow = p(4.0),
         oo = p(2.0),
         pw = p(200.0),

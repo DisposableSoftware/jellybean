@@ -185,13 +185,10 @@ fn heading(text: &str, class: &str) -> gtk::Label {
 
 /// A line of cards that scrolls sideways (`BRW-1`).
 fn row(title: &str, cards: &[gtk::Button]) -> gtk::Box {
-    // Room for the focus outline, which a scrolled window would otherwise clip.
+    // `focus-room` leaves space for the focus outline, which a scrolled window would otherwise clip.
     let strip = gtk::Box::builder()
         .spacing(24)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(12)
-        .margin_bottom(12)
+        .css_classes(["focus-room"])
         .build();
     for c in cards {
         strip.append(c);
