@@ -506,18 +506,15 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
             .halign(gtk::Align::Start)
             .build(),
     );
-    let note = status_label();
     let play = gtk::Button::builder()
         .label("Play")
         .halign(gtk::Align::Start)
         .build();
-    play.connect_clicked(glib::clone!(
-        #[weak]
-        note,
-        move |_| note.set_label("Playback is not built yet")
-    ));
+    play.connect_clicked({
+        let (nav, server, item) = (nav.clone(), ctx.server.clone(), item.clone());
+        move |_| crate::player::play(&nav, &server, &item, 0.0)
+    });
     info.append(&play);
-    info.append(&note);
     row.append(&info);
     focus_later(&play);
 }

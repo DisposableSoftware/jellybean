@@ -3,7 +3,7 @@
 The order of approved work: `planned` requirements, and `partial` ones with a known bug from `/bug`. Change it here when priorities change. `/implement` works through this file: the verification backlog first, then the requirements in the order listed.
 
 1. Playback, in this order (`BRW-4` and `KEY-8` finish with it):
-   1. `PKG-16` (libmpv in the build and `src/mpv.rs` linking), then `PLAY-3`, `PLAY-1`, `PLAY-2`, `PLAY-4`: a title plays and can be paused and seeked.
+   1. `PKG-16` (the AppImage carries libmpv; `src/mpv.rs` and `PLAY-1`, `PLAY-2`, `PLAY-4` are built, `PLAY-3` waits for a Steam Machine and a Deck).
    2. `BRW-7`, `PLAY-5`, `PLAY-7`: resume, and the server hears about it.
    3. `PLAY-6`, `PLAY-9`, `PLAY-10`, `PLAY-11`, `UPD-10`: tracks, idle inhibit, errors, the hint bar, no update while playing.
    4. `BRW-8`, `PLAY-8`, `BRW-9`: series, seasons and episodes, next and previous, mark watched.

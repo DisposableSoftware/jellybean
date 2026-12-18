@@ -10,6 +10,8 @@ mod jellyfin;
 mod keys;
 #[cfg(test)]
 mod layout_tests;
+mod mpv;
+mod player;
 mod screens;
 mod self_update;
 #[cfg(test)]

@@ -57,6 +57,10 @@ scripts/manual/browse.sh  sign in to the fake server and walk home, a library an
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 LOOK-10 LOOK-11
 src/browse.rs      home, library and title screens, cards and poster workers           BRW-1 to BRW-6
+src/mpv.rs         the hand-written libmpv binding: client, render API, waker       PLAY-3
+src/player.rs      the player screen: GtkGLArea, overlay, playback keys          PLAY-1 to PLAY-4 KEY-8
+src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams                    PLAY-2
+scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests

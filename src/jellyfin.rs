@@ -12,6 +12,7 @@ pub enum Error {
     NotJellyfin,
     Unauthorized,
     Status(u32),
+    NotPlayable,
 }
 
 impl Error {
@@ -25,6 +26,7 @@ impl Error {
             Error::NotJellyfin => "That isn't a Jellyfin server".into(),
             Error::Unauthorized => "Your session ended. Sign in again.".into(),
             Error::Status(code) => format!("{who} answered with error {code}"),
+            Error::NotPlayable => "The server can't play this file".into(),
         }
     }
 }
@@ -376,6 +378,9 @@ fn classify(e: &glib::Error) -> Error {
         Error::Unreachable
     }
 }
+
+pub mod playback;
+pub use playback::*;
 
 #[cfg(test)]
 mod tests;

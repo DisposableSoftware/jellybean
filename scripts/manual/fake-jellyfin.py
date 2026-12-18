@@ -5,8 +5,11 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists."""
-import http.server, json, os, struct, sys, zlib
+when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
+and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
+byte ranges; DIR/fail-playback makes PlaybackInfo answer 500. Every POST body goes to
+DIR/bodies, one line each."""
+import http.server, json, os, re, struct, sys, zlib
 
 d = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
@@ -57,11 +60,50 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def serve_video(self):
+        path = os.path.join(d, "video.mkv")
+        if not os.path.exists(path):
+            self.reply(404)
+            return
+        size = os.path.getsize(path)
+        start, end, status = 0, size - 1, 200
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if m:
+            status = 206
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(size - int(m.group(2)), 0)
+        end = min(end, size - 1)
+        self.send_response(status)
+        self.send_header("Content-Type", "video/x-matroska")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def handle_any(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n).decode() if n else ""
         with open(os.path.join(d, "log"), "a") as f:
             f.write(f"{self.command} {self.path} {self.headers.get('Authorization', '')}\n")
+        if self.command == "POST" and body:
+            with open(os.path.join(d, "bodies"), "a") as f:
+                f.write(f"{self.path} {body}\n")
         p = self.path.split("?")[0]
         if p == "/System/Info/Public":
             self.reply(200, {"Id": "fake1", "ServerName": "Fake Jelly"})
@@ -101,6 +143,24 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif p.startswith("/Items/") and p.endswith("/PlaybackInfo"):
+            if os.path.exists(os.path.join(d, "fail-playback")):
+                self.reply(500)
+                return
+            i = p.split("/")[2]
+            self.reply(200, {"PlaySessionId": "PS1", "MediaSources": [{
+                "Id": "ms-" + i, "SupportsDirectPlay": True, "SupportsDirectStream": True,
+                "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": -1,
+                "MediaStreams": [
+                    {"Index": 0, "Type": "Video", "Codec": "h264"},
+                    {"Index": 1, "Type": "Audio", "Language": "eng", "Codec": "aac", "Channels": 2, "IsDefault": True},
+                    {"Index": 2, "Type": "Audio", "Language": "fra", "Codec": "aac", "Channels": 2},
+                    {"Index": 3, "Type": "Subtitle", "Language": "eng", "Codec": "subrip"},
+                    {"Index": 4, "Type": "Subtitle", "Language": "fra", "Codec": "subrip"}]}]})
+        elif p.startswith("/Videos/") and p.endswith("/stream"):
+            self.serve_video()
+        elif p.startswith("/Sessions/Playing"):
+            self.reply(204)
         elif p == "/Sessions/Logout":
             self.reply(204)
         else:

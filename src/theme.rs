@@ -59,6 +59,9 @@ window.jellybean entry {{
 }}
 window.jellybean progressbar trough {{ background: @surface0; min-height: {pb}px; border-radius: {pb}px; }}
 window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px; border-radius: {pb}px; }}
+window.jellybean .player {{ background: #000000; }}
+window.jellybean .player-overlay {{ background: rgba(24, 24, 37, 0.88); padding: {pad}px; }}
+window.jellybean .player-overlay label.player-title {{ font-size: {t2}px; font-weight: 800; }}
 "#,
         body = p(20.0),
         small = p(16.0),
@@ -76,6 +79,7 @@ window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px;
         ph = p(300.0),
         pr = p(12.0),
         pb = p(10.0),
+        pad = p(32.0),
     )
 }
 

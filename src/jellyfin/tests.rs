@@ -456,3 +456,87 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
         Err(Error::Unreachable)
     );
 }
+
+const DIRECT: &str = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"ms1","SupportsDirectPlay":true,"SupportsDirectStream":true,"DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
+ {"Index":0,"Type":"Video","Codec":"h264"},
+ {"Index":1,"Type":"Audio","Language":"eng","Codec":"ac3","Channels":6,"IsDefault":true},
+ {"Index":2,"Type":"Subtitle","Language":"eng","Codec":"subrip","IsExternal":true,"DeliveryUrl":"/Videos/it1/ms1/Subtitles/2/0/Stream.srt"}]}]}"#;
+const TRANSCODE: &str = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"ms9","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/videos/it1/master.m3u8?MediaSourceId=ms9","MediaStreams":[]}]}"#;
+
+#[test]
+fn playback_info_asks_with_a_profile_and_plays_the_file_directly() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, DIRECT)])]);
+    let c = Client::new("dev");
+    let info = run(c.playback_info(&f.address, "tok", "u1", "it1", 123)).unwrap();
+    let req = f.reqs.lock().unwrap()[0].clone();
+    assert!(req.auth.contains("Token=\"tok\""));
+    let body: Value = serde_json::from_str(&req.body).unwrap();
+    assert_eq!(body["UserId"], "u1");
+    assert_eq!(body["StartTimeTicks"], 123);
+    assert_eq!(
+        body["DeviceProfile"]["DirectPlayProfiles"][0]["Type"],
+        "Video"
+    );
+    assert_eq!(info.method, PlayMethod::DirectPlay);
+    assert_eq!(info.play_session_id, "ps1");
+    assert_eq!(
+        info.url,
+        format!(
+            "{}/Videos/it1/stream?static=true&mediaSourceId=ms1&playSessionId=ps1",
+            f.address
+        )
+    );
+    assert!(!info.url.contains("tok") && !info.url.contains("api_key"));
+    assert_eq!(info.default_audio, Some(1));
+    assert_eq!(info.default_subtitle, None);
+    assert_eq!(info.streams.len(), 3);
+    assert_eq!(
+        info.streams[2].external_url.as_deref(),
+        Some(format!("{}/Videos/it1/ms1/Subtitles/2/0/Stream.srt", f.address).as_str())
+    );
+}
+
+#[test]
+fn a_source_the_server_transcodes_plays_its_transcoding_url() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, TRANSCODE)])]);
+    let c = Client::new("dev");
+    let info = run(c.playback_info(&f.address, "tok", "u1", "it1", 0)).unwrap();
+    assert_eq!(info.method, PlayMethod::Transcode);
+    assert_eq!(
+        info.url,
+        format!("{}/videos/it1/master.m3u8?MediaSourceId=ms9", f.address)
+    );
+    assert!(!info.url.contains("tok"));
+}
+
+#[test]
+fn no_playable_source_and_refusals_are_told_apart() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        (
+            "POST /Items/none/PlaybackInfo",
+            &[(200, r#"{"MediaSources":[]}"#)],
+        ),
+        ("POST /Items/gone/PlaybackInfo", &[(401, "")]),
+        ("POST /Items/boom/PlaybackInfo", &[(500, "")]),
+    ]);
+    let c = Client::new("dev");
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "none", 0)),
+        Err(Error::NotPlayable)
+    );
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "gone", 0)),
+        Err(Error::Unauthorized)
+    );
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "boom", 0)),
+        Err(Error::Status(500))
+    );
+    assert_eq!(
+        Error::NotPlayable.describe("x"),
+        "The server can't play this file"
+    );
+}

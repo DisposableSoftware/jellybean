@@ -134,6 +134,7 @@ impl Nav {
         }
         let pages = self.pages.borrow();
         let Some(page) = pages.last() else { return };
+        self.bar.set_visible(!page.hints.is_empty());
         for (text, binding) in &page.hints {
             let text = match keys::label(binding) {
                 Some(key) => format!("{key}  {text}"),

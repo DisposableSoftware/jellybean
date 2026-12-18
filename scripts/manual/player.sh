@@ -1,0 +1,68 @@
+#! /usr/bin/env nix-shell
+#! nix-shell -i bash -p wtype jq grim python3 ffmpeg imagemagick
+# shellcheck shell=bash
+# Spec: PLAY-1 to PLAY-4, PLAY-11 (more rows as the player grows).
+# Signs in to the fake Jellyfin, plays a generated test video from the first Continue
+# Watching card and drives the playback keys. Run through headless.sh:
+#   HEADLESS_RES=1280x800 HEADLESS_SCALE=1 OUT=/tmp/shots scripts/manual/headless.sh scripts/manual/player.sh
+# Screenshots go to $OUT as player-*.png. Needs `nix build` first.
+cd "$(dirname "$0")/../.." || exit 1
+. scripts/manual/lib.sh
+require_no_instance
+
+T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE" "$T/cfg/jellybean"
+trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
+OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
+export XDG_STATE_HOME=$T/state
+printf '[window]\nfullscreen = true\n' >"$T/cfg/jellybean/config.ini"
+
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sine=frequency=440 \
+  -t 120 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$FAKE/video.mkv"
+
+scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
+for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
+PORT=$(cat "$FAKE/port")
+touch "$FAKE/no-qc"
+
+mkdir -p "$XDG_STATE_HOME/jellybean"
+printf '[device]\nid=player-check\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$XDG_STATE_HOME/jellybean/accounts.ini"
+
+launch "$T/cfg"; sleep 2
+keys -k Return                     # the saved server: its home screen
+for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
+sleep 2
+
+keys -k Return; sleep 1.2          # the first Continue Watching card: its title page
+shot "$OUT/player-0-title.png"
+keys -k Return                     # Play
+for _ in $(seq 50); do grep -q "GET /Videos/t0/stream" "$FAKE/log" && break; sleep 0.2; done
+sleep 3
+shot "$OUT/player-1-playing.png"
+check "the server was asked how to play (PLAY-2)" yes "$(grep -q 'POST /Items/t0/PlaybackInfo' "$FAKE/log" && echo yes)"
+check "the stream was asked for with the token in the header only (PLAY-2)" yes \
+  "$(grep -E 'GET /Videos/t0/stream\?static=true&mediaSourceId=ms-t0&playSessionId=PS1 .*Token="TOK"' "$FAKE/log" | grep -q . && echo yes)"
+check "no token in any URL (PLAY-2)" 0 "$(grep -c 'api_key\|[?&]Token=' "$FAKE/log")"
+colors=$(magick "$OUT/player-1-playing.png" -format %k info:)
+check "video is drawn: many colours on screen (PLAY-1, PLAY-3)" yes "$([ "${colors:-0}" -gt 200 ] && echo yes)"
+check "the overlay waits for a key: the letterbox below the video is black (PLAY-1)" 000000 "$(magick "$OUT/player-1-playing.png" -format "%[hex:p{640,790}]" info:)"
+check "the overlay shows after a key: the letterbox is tinted (PLAY-4)" yes "$([ "$(magick "$OUT/player-2-paused.png" -format "%[hex:p{640,790}]" info:)" != 000000 ] && echo yes)"
+
+keys -k space; sleep 0.8
+shot "$OUT/player-2-paused.png"
+keys -k space; sleep 0.8
+keys -M ctrl -k Right -m ctrl; sleep 1
+shot "$OUT/player-3-seeked.png"
+keys -k Return; sleep 0.5
+shot "$OUT/player-3b-accept-hides.png"
+keys -k Return; sleep 0.5
+shot "$OUT/player-3c-accept-shows.png"
+sleep 5
+shot "$OUT/player-4-overlay-gone.png"
+
+keys -k Escape; sleep 1.2
+shot "$OUT/player-5-back.png"
+check "back returns to the title page and the window is still there (PLAY-1)" 1 "$(win_count)"
+
+cp "$FAKE/log" "$OUT/server.log"; cp "$FAKE/bodies" "$OUT/bodies.log" 2>/dev/null
+echo "screenshots in $OUT"
+[ "$FAILS" = 0 ]
