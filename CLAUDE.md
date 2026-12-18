@@ -75,7 +75,7 @@ scripts/release.sh  bump, commit "Jellybean X.Y.Z", tag, draft notes (no push)
 data/              desktop entry, metainfo, icon, config.example.ini +
                    keybindings.example.ini (first-run files)                 CONF-2
                    jellybean.1 (man page, checked by spec_tests)                  INT-32
-nix/appimage.nix     the AppImage: closure + Mesa + patched AppRun (PKG-1 to PKG-6)
+nix/appimage.nix     the AppImage: closure + Mesa + libmpv + patched AppRun (PKG-1 to PKG-6, PKG-16)
 scripts/build-appimage.sh  nix build .#appimage into dist/
 scripts/install-steamos.sh  the SteamOS one-command installer (curl | bash), ported from Anchorage's  PKG-8 to PKG-14
 scripts/release-assets.sh  stages dist/vX.Y.Z/ for a release                    PKG-7

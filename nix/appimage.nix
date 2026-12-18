@@ -66,6 +66,10 @@ let
     export LIBGL_DRIVERS_PATH=${mesa}/lib/dri
     export __EGL_VENDOR_LIBRARY_FILENAMES=${mesa}/share/glvnd/egl_vendor.d/50_mesa.json
     export GBM_BACKENDS_PATH=${mesa}/lib/gbm
+    export LIBVA_DRIVERS_PATH=${mesa}/lib/dri
+    # GtkGLArea (the video) is never asked to draw under GTK's Vulkan renderer on software Vulkan
+    # (lavapipe); the GL renderer shares libmpv's own GL path, on the GPU and in software.
+    export GSK_RENDERER=ngl
     export VK_DRIVER_FILES=${mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json:${mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
     export LD_LIBRARY_PATH=${mesa}/lib:${libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
     exec ${jellybean}/bin/jellybean "$@"

@@ -71,15 +71,16 @@ pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
         ("ytdl", "no"),
         ("idle", "yes"),
         ("vo", "libmpv"),
-        ("hwdec", "auto-safe"),
+        ("hwdec", "vaapi,vaapi-copy"),
         ("sub-auto", "no"),
         ("audio-file-auto", "no"),
         ("audio-display", "no"),
     ]
 }
 
-/// `mpv_options` plus what tests set in the environment: `JELLYBEAN_MPV_AO` is mpv's `ao`,
-/// for a machine with no sound server.
+/// `mpv_options` plus what tests set in the environment: `JELLYBEAN_MPV_AO` is mpv's `ao`, for a
+/// machine with no sound server, and `JELLYBEAN_MPV_LOG` (`v`, `info`, `warn`) makes libmpv log to
+/// stderr at that level.
 pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
     let mut o: Vec<(String, String)> = mpv_options()
         .into_iter()
@@ -87,6 +88,11 @@ pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, St
         .collect();
     if let Some(ao) = env("JELLYBEAN_MPV_AO").filter(|v| !v.is_empty()) {
         o.push(("ao".into(), ao));
+    }
+    if let Some(level) = env("JELLYBEAN_MPV_LOG").filter(|v| !v.is_empty()) {
+        o.retain(|(k, _)| k != "terminal");
+        o.push(("terminal".into(), "yes".into()));
+        o.push(("msg-level".into(), format!("all={level}")));
     }
     o
 }
@@ -1129,7 +1135,7 @@ mod tests {
             ("load-select", "no"),
             ("load-positioning", "no"),
             ("load-context-menu", "no"),
-            ("hwdec", "auto-safe"),
+            ("hwdec", "vaapi,vaapi-copy"),
             ("vo", "libmpv"),
         ] {
             assert!(o.contains(&(k, v)), "{k}={v}");
