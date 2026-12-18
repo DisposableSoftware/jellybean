@@ -2,15 +2,21 @@
 
 The order of approved work: `planned` requirements, and `partial` ones with a known bug from `/bug`. Change it here when priorities change. `/implement` works through this file: the verification backlog first, then the requirements in the order listed.
 
-1. `LOOK-3`: the four Catppuccin palette files.
-2. `CONF-6`, `CONF-7`: `[appearance]` keys (`flavor`, `accent`, `opacity`).
-3. `LOOK-2`, `LOOK-5`, `LOOK-6`: theme module and the generic scoped `style.css`; the window gets its binary-name class.
-4. `LOOK-7`: the user's `style.css`.
-5. `LOOK-4`: `flavor = gtk`.
-6. `LOOK-8`: selection contrast test.
-7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
-8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
-9. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
+1. Playback, in this order (`BRW-4` and `KEY-8` finish with it):
+   1. `PKG-16` (libmpv in the build and `src/mpv.rs` linking), then `PLAY-3`, `PLAY-1`, `PLAY-2`, `PLAY-4`: a title plays and can be paused and seeked.
+   2. `BRW-7`, `PLAY-5`, `PLAY-7`: resume, and the server hears about it.
+   3. `PLAY-6`, `PLAY-9`, `PLAY-10`, `PLAY-11`, `UPD-10`: tracks, idle inhibit, errors, the hint bar, no update while playing.
+   4. `BRW-8`, `PLAY-8`, `BRW-9`: series, seasons and episodes, next and previous, mark watched.
+   5. `BRW-10`: search.
+2. `LOOK-3`: the four Catppuccin palette files.
+3. `CONF-6`, `CONF-7`: `[appearance]` keys (`flavor`, `accent`, `opacity`).
+4. `LOOK-2`, `LOOK-5`, `LOOK-6`: theme module and the generic scoped `style.css`; the window gets its binary-name class.
+5. `LOOK-7`: the user's `style.css`.
+6. `LOOK-4`: `flavor = gtk`.
+7. `LOOK-8`: selection contrast test.
+8. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
+9. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
+10. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 
