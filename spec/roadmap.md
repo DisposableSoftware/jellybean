@@ -11,6 +11,7 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
 9. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
+10. A first cut of the TV look and browsing: `WIN-7`, `WIN-8`, `CONF-9`, `LOOK-9`, `LOOK-10`, `LOOK-11`, `BRW-1` to `BRW-6`, and `ACCT-12` (it now opens the home screen).
 
 These bring the template in line with the [style guide](https://github.com/DisposableSoftware/style-guide). Apps copy the theme module, palette files and `style.css` from the template afterwards, so keep them generic.
 

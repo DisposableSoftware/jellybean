@@ -12,6 +12,9 @@
 | `LOOK-6` | The window background is `@bg`, the flavour's `base` at `[appearance] opacity` (`CONF-7`). Scrolled windows, views and headers are transparent. The UI font is the system font, in `em` sizes. Style guide: principles.md rules 4 and 7. | planned | `scripts/manual/` screenshot at opacity 0.85 and 1.0 |
 | `LOOK-7` | `$XDG_CONFIG_HOME/jellybean/style.css` is loaded last if it exists, so it can use every palette name and override the app's rules. A missing or unreadable file is not an error. Style guide: palette.md, "How the CSS is assembled". | planned | unit test; manual |
 | `LOOK-8` | Selected text keeps a contrast of at least 3:1 against the selection colour for every flavour and accent. Style guide: palette.md, "`flavor = gtk`". | planned | unit test over all flavours and accents |
+| `LOOK-9` | Until the full theme (`LOOK-2` to `LOOK-8`) lands, the app has one dark look: the Catppuccin mocha palette (`base` window, `surface0` cards and buttons, `text`, `mauve` accent), flat, with no shadow and no animation (`LOOK-5`). Every rule starts with `window.jellybean`. | planned | `scripts/manual/browse.sh` (screenshots) |
+| `LOOK-10` | The UI is sized for a TV: text of at least 20 px and buttons at least 64 px tall at 1280×720, growing with the window height (a 4K window shows the same layout, not smaller). The size is the window height divided by 720, in steps of a quarter, never below 1. | planned | `theme::tests` (the scale for each height), `scripts/manual/browse.sh` (1280×800 and 1920×1080) |
+| `LOOK-11` | The focused control is unmistakable from across a room: a solid 4 px `mauve` outline with a 2 px gap, on every button and card; unfocused cards have no outline. (A glow would be a shadow, which `LOOK-5` forbids.) | planned | `scripts/manual/browse.sh` (screenshots) |
 
 ## Implementation notes
 
