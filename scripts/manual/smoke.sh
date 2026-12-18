@@ -16,7 +16,7 @@ check "one window (WIN-1)" 1 "$(win_count)"
 check "app ID (WIN-3)" "$APP" "$(active .class)"
 check "title" "Jellybean" "$(active .title)"
 # Hyprland tiles new windows, so only the headless sway (floating) shows the default size.
-[ -n "${HEADLESS:-}" ] && check "default size in logical px" "800 600" "$(active '"\(.size[0]) \(.size[1])"')"
+[ -n "${HEADLESS:-}" ] && check "default size in logical px" "1280 720" "$(active '"\(.size[0]) \(.size[1])"')"
 check "config.ini created (CONF-3)" yes "$([ -f "$T/cfg/jellybean/config.ini" ] && echo yes)"
 check "keybindings.ini created" yes "$([ -f "$T/cfg/jellybean/keybindings.ini" ] && echo yes)"
 shot "$OUT/window.png"

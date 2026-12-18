@@ -12,12 +12,22 @@ pub fn dir() -> PathBuf {
     glib::user_config_dir().join("jellybean")
 }
 
+/// `[window] fullscreen`: `auto` follows Game Mode (`WIN-7`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fullscreen {
+    Auto,
+    Always,
+    Never,
+}
+
 pub struct Config {
     /// Default window size in logical px.
     pub width: i32,
     pub height: i32,
     /// `[updates] check`: look for a newer release at start (`CONF-8`).
     pub check_updates: bool,
+    /// `[window] fullscreen` (`CONF-9`, `WIN-7`).
+    pub fullscreen: Fullscreen,
     /// Overrides from `keybindings.ini`; see `keys::BINDINGS` for names and defaults.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -25,8 +35,9 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            width: 800,
-            height: 600,
+            width: 1280,
+            height: 720,
+            fullscreen: Fullscreen::Auto,
             check_updates: true,
             keybindings: HashMap::new(),
         }
@@ -59,6 +70,20 @@ impl Config {
         }
         if let Ok(v) = kf.integer("window", "height") {
             cfg.height = v.clamp(200, 8192);
+        }
+        if let Ok(v) = kf.string("window", "fullscreen") {
+            cfg.fullscreen = match v.as_str() {
+                "auto" => Fullscreen::Auto,
+                "true" => Fullscreen::Always,
+                "false" => Fullscreen::Never,
+                other => {
+                    glib::g_warning!(
+                        "jellybean",
+                        "config.ini: unknown fullscreen '{other}', using auto"
+                    );
+                    Fullscreen::Auto
+                }
+            };
         }
         if let Ok(v) = kf.boolean("updates", "check") {
             cfg.check_updates = v;
@@ -161,7 +186,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
             dir.join("config.ini"),
-            "[window]\nwidth=100\nheight=700\n[updates]\ncheck=false\n",
+            "[window]\nwidth=100\nheight=700\nfullscreen=true\n[updates]\ncheck=false\n",
         )
         .unwrap();
         std::fs::write(
@@ -172,6 +197,12 @@ mod tests {
         let cfg = Config::load_from(&dir);
         assert_eq!(cfg.width, 300, "clamped");
         assert_eq!(cfg.height, 700);
+        assert_eq!(cfg.fullscreen, Fullscreen::Always);
+        assert_eq!(Config::default().fullscreen, Fullscreen::Auto);
+        assert_eq!(
+            (Config::default().width, Config::default().height),
+            (1280, 720)
+        );
         assert!(!cfg.check_updates, "[updates] check = false");
         assert!(Config::default().check_updates, "on by default");
         assert_eq!(cfg.keybindings["quit"], ["<Ctrl>q", "<Ctrl><Shift>q"]);
@@ -188,7 +219,7 @@ mod tests {
 
         let config = std::fs::read_to_string(dir.join("config.ini")).unwrap();
         let keys = std::fs::read_to_string(dir.join("keybindings.ini")).unwrap();
-        assert!(config.contains("\n# width = 800\n"));
+        assert!(config.contains("\n# width = 1280\n"));
         assert!(keys.contains("\n# quit = <Ctrl>q\n"));
         for line in config.lines().chain(keys.lines()) {
             assert!(
@@ -200,7 +231,7 @@ mod tests {
         // Uncommenting a line takes effect, and a second start leaves the files alone.
         std::fs::write(
             dir.join("config.ini"),
-            config.replace("# width = 800", "width = 1000"),
+            config.replace("# width = 1280", "width = 1000"),
         )
         .unwrap();
         let cfg = Config::load_from(&dir);

@@ -1,5 +1,6 @@
+use crate::config::Fullscreen;
 use crate::screens::{self, Nav};
-use crate::{config, keys};
+use crate::{config, keys, theme};
 use gtk::{gio, glib, prelude::*};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -43,6 +44,10 @@ pub fn open(app: &gtk::Application) {
             }
         }
     });
+    theme::apply(&window);
+    if should_fullscreen(cfg.fullscreen, &|k| std::env::var(k).ok()) {
+        window.fullscreen();
+    }
     add_input_actions(&window, on_back, on_options);
     window.add_controller(keys::controller());
     window.present();
@@ -57,6 +62,21 @@ pub fn open(app: &gtk::Application) {
             *nav.borrow_mut() = Some(n);
         }
     ));
+}
+
+/// `WIN-7`: fullscreen when asked to, or, by default, when Steam Game Mode started the app.
+pub fn should_fullscreen(setting: Fullscreen, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    match setting {
+        Fullscreen::Always => true,
+        Fullscreen::Never => false,
+        Fullscreen::Auto => {
+            ["GAMESCOPE_WAYLAND_DISPLAY", "SteamGameId", "SteamAppId"]
+                .iter()
+                .any(|k| env(k).is_some_and(|v| !v.is_empty()))
+                || env("XDG_CURRENT_DESKTOP")
+                    .is_some_and(|v| v.split(':').any(|d| d == "gamescope"))
+        }
+    }
 }
 
 /// The navigation, options, menu and playback actions (`KEY-6` to `KEY-8`), and
@@ -138,6 +158,52 @@ pub fn add_input_actions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// `WIN-7`: the decision over fake environments.
+    #[test]
+    fn fullscreen_follows_game_mode_unless_told_otherwise() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |k: &str| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| (*v).to_owned())
+            }
+        };
+        let none = env(&[]);
+        assert!(
+            !should_fullscreen(Fullscreen::Auto, &none),
+            "a desktop session"
+        );
+        for var in ["GAMESCOPE_WAYLAND_DISPLAY", "SteamGameId", "SteamAppId"] {
+            let pairs: &'static [(&str, &str)] = match var {
+                "GAMESCOPE_WAYLAND_DISPLAY" => &[("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0")],
+                "SteamGameId" => &[("SteamGameId", "123")],
+                _ => &[("SteamAppId", "123")],
+            };
+            assert!(
+                should_fullscreen(Fullscreen::Auto, &env(pairs)),
+                "{var} alone"
+            );
+            assert!(
+                !should_fullscreen(Fullscreen::Never, &env(pairs)),
+                "false wins"
+            );
+        }
+        assert!(should_fullscreen(
+            Fullscreen::Auto,
+            &env(&[("XDG_CURRENT_DESKTOP", "KDE:gamescope")])
+        ));
+        assert!(!should_fullscreen(
+            Fullscreen::Auto,
+            &env(&[("XDG_CURRENT_DESKTOP", "KDE")])
+        ));
+        assert!(
+            !should_fullscreen(Fullscreen::Auto, &env(&[("SteamGameId", "")])),
+            "an empty value does not count"
+        );
+        assert!(should_fullscreen(Fullscreen::Always, &none), "true wins");
+    }
 
     /// Opens a window: run by `ui_tests::gtk` only under scripts/manual/unit.sh.
     pub(crate) fn focus_moves_with_the_navigation_actions() {

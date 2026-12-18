@@ -15,6 +15,7 @@ mod self_update;
 mod spec_tests;
 #[cfg(test)]
 mod test_support;
+mod theme;
 #[cfg(test)]
 mod ui_tests;
 mod window;

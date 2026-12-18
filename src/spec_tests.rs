@@ -48,11 +48,17 @@ fn default_value(cfg: &Config, section: &str, key: &str) -> Option<String> {
     Some(match (section, key) {
         ("window", "width") => cfg.width.to_string(),
         ("window", "height") => cfg.height.to_string(),
+        ("window", "fullscreen") => match cfg.fullscreen {
+            crate::config::Fullscreen::Auto => "auto",
+            crate::config::Fullscreen::Always => "true",
+            crate::config::Fullscreen::Never => "false",
+        }
+        .to_owned(),
         ("updates", "check") => cfg.check_updates.to_string(),
         _ => return None,
     })
 }
-const CONFIG_KEY_COUNT: usize = 3;
+const CONFIG_KEY_COUNT: usize = 4;
 
 fn config_rows() -> Vec<(String, String, String)> {
     table(CONFIGURATION_MD, "config")
