@@ -35,3 +35,18 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `PLAY-3`: hardware decoding (`hwdec-current`), sound and the 5 s first-frame time on a Steam Machine and a Deck; the same from the AppImage (`PKG-16`).
 - `PLAY-10`: a file that fails midway keeps its position and offers `Try again`.
 
+
+## 1.0 definition
+
+Jellybean 1.0 is a couch app: a user signs in once, finds something in seconds, and it plays without stalls. Three bars, in this order:
+
+1. **Solid streaming.** A title starts within 3 s on a LAN, seeks within 1 s, and never freezes the UI. A bad network shows buffering, then recovers or says why not; it never leaves a black screen. Direct play where possible; a transcode (HLS, with a bitrate cap the user can set) when the server or network needs it. Tested against throttled, flaky and refusing fake servers.
+2. **Snappy.** Cold start to the first screen under 1 s on a Deck; focus moves within one frame; posters appear from a disk cache, not the network; nothing on the main loop waits on I/O, libmpv or the network. Libraries of thousands of items scroll smoothly (paging past 200).
+3. **Slick.** A designed TV look beyond the first-cut cards: backdrops and hero art, Next Up and Latest rows, a considered title page, motion that is fast and gentle (focus, page changes), loading skeletons instead of `Loading…`, a player overlay worth looking at. Style guide rules still win where they apply.
+
+Not in 1.0: music, Live TV, downloads, profiles, admin.
+
+Workstreams (one owner each; keep commits small and spec-first):
+- **Streaming** (`src/player.rs`, `src/mpv.rs`, `src/jellyfin/playback.rs`): `STRM` rows.
+- **Performance** (`src/jellyfin.rs`, `src/browse.rs` data paths, caches, start-up): `PERF` rows.
+- **Design** (`src/theme.rs`, widget layout in `src/browse.rs` and the player overlay's looks): `LOOK` rows.
