@@ -55,10 +55,10 @@ src/discovery.rs   LAN discovery over UDP 7359                               ACC
 src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-10
 scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
-src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19
+src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
 src/browse.rs      home, search, library, series, season and title screens, cards, poster workers   BRW-1 to BRW-10, LOOK-13 to LOOK-18
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
-src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports  PLAY-1 to PLAY-11 KEY-8
+src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports  PLAY-1 to PLAY-11 KEY-8, LOOK-20
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
 src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY

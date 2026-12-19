@@ -20,7 +20,7 @@ res=$(swaymsg -t get_outputs | jq -r '.[0].rect | "\(.width) \(.height)"')
 scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
 for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
 PORT=$(cat "$FAKE/port")
-touch "$FAKE/no-qc"
+touch "$FAKE/no-qc" "$FAKE/resume-progress"
 
 mkdir -p "$XDG_STATE_HOME/jellybean"
 printf '[device]\nid=browse-check\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$XDG_STATE_HOME/jellybean/accounts.ini"

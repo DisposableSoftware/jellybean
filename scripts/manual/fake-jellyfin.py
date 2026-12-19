@@ -5,7 +5,7 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
+when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
@@ -161,7 +161,7 @@ class H(http.server.BaseHTTPRequestHandler):
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])]
                 for n, it in enumerate(items):
-                    if "UserData" not in it:
+                    if "UserData" not in it and os.path.exists(os.path.join(d, "resume-progress")):
                         it["UserData"] = {"PlaybackPositionTicks": it["RunTimeTicks"] * (n + 1) // 6, "Played": False}
                 self.reply(200, {"Items": items, "TotalRecordCount": 4})
         elif p == "/Items":

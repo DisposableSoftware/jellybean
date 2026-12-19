@@ -125,7 +125,8 @@ window.jellybean .player-overlay.player-note {{ background-image: none; backgrou
 window.jellybean .player-overlay.faded {{ opacity: 0; }}
 window.jellybean .player-overlay label.player-title {{ font-size: {t2}px; font-weight: 800; }}
 window.jellybean .player-overlay progressbar trough, window.jellybean .player-overlay progressbar progress {{ min-height: {pb3}px; }}
-window.jellybean .player-picker {{ background: alpha(@mantle, 0.96); padding: {pad}px; border-radius: {pbig}px; }}
+window.jellybean .player-picker {{ background: alpha(@mantle, 0.96); padding: {cp}px; border-radius: {pbig}px; }}
+window.jellybean .player-picker viewport > box {{ padding: {room}px; }}
 window.jellybean .player-picker button {{ min-width: {pw2}px; }}
 "#,
         body = p(20.0),

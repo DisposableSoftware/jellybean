@@ -17,6 +17,9 @@ use std::time::{Duration, Instant};
 pub const SEEK_SECONDS: f64 = 10.0;
 /// The overlay stays this long after the last key (`PLAY-4`).
 pub const OVERLAY_MS: u64 = 4000;
+
+/// The overlay fades out this long before it is hidden (`LOOK-20`).
+const FADE_MS: u64 = 150;
 /// Progress goes to the server this often (`PLAY-7`).
 pub const PROGRESS_SECONDS: u64 = 10;
 /// A saved position this close to the start counts as none (`PLAY-5`).
@@ -976,8 +979,21 @@ impl Player {
 
     fn refresh_overlay(&self) {
         let since = self.last_key.get().map(|t| t.elapsed());
-        self.overlay
-            .set_visible(overlay_visible(self.paused.get(), since));
+        if overlay_visible(self.paused.get(), since) {
+            self.overlay.set_visible(true);
+            self.overlay.remove_css_class("faded");
+        } else if self.overlay.is_visible() && !self.overlay.has_css_class("faded") {
+            // `LOOK-20`: fade out, then hide, so the video area is not covered by a clear bar.
+            self.overlay.add_css_class("faded");
+            let weak = self.overlay.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(FADE_MS), move || {
+                if let Some(o) = weak.upgrade()
+                    && o.has_css_class("faded")
+                {
+                    o.set_visible(false);
+                }
+            });
+        }
     }
 
     /// True when the key was used here (`dispatch`).
