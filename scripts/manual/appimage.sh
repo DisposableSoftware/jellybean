@@ -1,6 +1,6 @@
 #! /usr/bin/env nix-shell
-#! nix-shell -i bash -p wtype jq grim bubblewrap util-linux
-# Spec: PKG-1, PKG-2, PKG-4, PKG-5, PKG-6, PKG-15.
+#! nix-shell -i bash -p wtype jq grim bubblewrap util-linux ffmpeg imagemagick
+# Spec: PKG-1, PKG-2, PKG-4, PKG-5, PKG-6, PKG-15, PKG-16.
 # Run from the repo root after `nix build .#appimage` (or with APPIMAGE=path), through
 # headless.sh:  scripts/manual/headless.sh scripts/manual/appimage.sh
 # Starts the AppImage with an empty environment (no Nix on PATH) in a headless sway, with
@@ -78,6 +78,39 @@ if [ -f "$OVERLAY" ]; then
   out=$(LD_PRELOAD="$OVERLAY" APPIMAGE_EXTRACT_AND_RUN=1 "$T/Jellybean.AppImage" --version 2>&1)
   check "ignores Steam's overlay in LD_PRELOAD (PKG-15)" "jellybean $VERSION" "$out"
 fi
+
+
+# A video plays from the image on a host with no /nix/store (PKG-16): libmpv and FFmpeg come
+# from the image, over the fake server's generated clip, with software decoding and no sound
+# (the headless session has no sound server, so mpv's audio goes to its null output).
+kill "$PID" 2>/dev/null; sleep 1
+ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sine=frequency=440 \
+  -t 60 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -shortest "$FAKE/video.mkv"
+mkdir -p "$T/state/jellybean"
+printf '[device]\nid=appimage-check\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$T/state/jellybean/accounts.ini"
+sed -i 's|^exec env -i |exec env -i JELLYBEAN_MPV_AO=null |' "$T/run.sh"
+# Hide /nix after everything that lives in it has started: unshare and sh run first, then the
+# AppImage, a static ELF with its own runtime.
+cat > "$T/run-nonix.sh" <<RUN
+#!/bin/sh
+export JELLYBEAN_MPV_AO=null HOME=$T/home XDG_CONFIG_HOME="$T/cfg3" XDG_STATE_HOME="$T/state" APPIMAGE_EXTRACT_AND_RUN=1
+exec $(command -v unshare) --user --map-root-user --mount $(command -v sh) -c '$(command -v mount) -t tmpfs none /nix && exec "\$0" "\$@"' "$T/Jellybean.AppImage" "\$@"
+RUN
+chmod +x "$T/run-nonix.sh"
+BIN=$T/run-nonix.sh LOG=$T/log-play launch "$T/cfg3"; sleep 3
+keys -k Return                                       # the saved server: home
+for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
+sleep 2
+keys -k Return; sleep 1.5                            # the first Continue Watching card
+keys -k Return                                       # Play
+for _ in $(seq 100); do grep -q "GET /Videos/t0/stream" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
+for _ in $(seq 15); do sleep 3; shot "$OUT/play.png"; [ "$(magick "$OUT/play.png" -format %k info:)" -gt 200 ] && break; done
+check "the title was streamed from the image (PKG-16)" yes "$(grep -q 'GET /Videos/t0/stream' "$FAKE/log" && echo yes)"
+colors=$(magick "$OUT/play.png" -format %k info:)
+check "the video is drawn: many colours on screen (PKG-16)" yes "$([ "${colors:-0}" -gt 200 ] && echo yes)"
+tail -3 "$T/log-play"
+kill "$PID" 2>/dev/null; sleep 1
+BIN=$T/run.sh
 
 # Through the FUSE mount instead of extract-and-run (PKG-1, PKG-6).
 kill "$PID" 2>/dev/null; sleep 1

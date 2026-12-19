@@ -12,6 +12,7 @@ pub enum Error {
     NotJellyfin,
     Unauthorized,
     Status(u32),
+    NotPlayable,
 }
 
 impl Error {
@@ -25,6 +26,7 @@ impl Error {
             Error::NotJellyfin => "That isn't a Jellyfin server".into(),
             Error::Unauthorized => "Your session ended. Sign in again.".into(),
             Error::Status(code) => format!("{who} answered with error {code}"),
+            Error::NotPlayable => "The server can't play this file".into(),
         }
     }
 }
@@ -336,6 +338,103 @@ impl Client {
         Ok((parse_items(&v), total))
     }
 
+    /// `GET /Items?searchTerm=` (`BRW-10`): titles, series and episodes that match.
+    pub async fn search(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        term: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Items?userId={}&searchTerm={}&recursive=true&includeItemTypes=Movie,Series,Episode&limit={SEARCH_LIMIT}&fields=Overview",
+            escape(user_id),
+            escape(term)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Shows/{id}/Seasons` (`BRW-8`).
+    pub async fn seasons(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        series_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Shows/{}/Seasons?userId={}",
+            escape(series_id),
+            escape(user_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Shows/{id}/Episodes` (`BRW-8`, `PLAY-8`): one season's, or with no season all of
+    /// the series', in order across seasons.
+    pub async fn episodes(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        series_id: &str,
+        season_id: Option<&str>,
+    ) -> Result<Vec<Item>, Error> {
+        let mut path = format!(
+            "/Shows/{}/Episodes?userId={}&fields=Overview",
+            escape(series_id),
+            escape(user_id)
+        );
+        if let Some(season) = season_id {
+            path.push_str(&format!("&seasonId={}", escape(season)));
+        }
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `POST` or `DELETE /UserPlayedItems/{id}` (`BRW-9`).
+    pub async fn set_played(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+        played: bool,
+    ) -> Result<(), Error> {
+        let path = format!("/UserPlayedItems/{}?userId={}", escape(id), escape(user_id));
+        let method = if played { "POST" } else { "DELETE" };
+        self.request(method, address, &path, Some(token), None)
+            .await
+            .map(|_| ())
+    }
+
+    /// `GET /Items?ids=` (`BRW-7`): one item as it is now, with its user data.
+    pub async fn item(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<Item, Error> {
+        let path = format!(
+            "/Items?userId={}&ids={}&fields=Overview",
+            escape(user_id),
+            escape(id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        parse_items(&v).into_iter().next().ok_or(Error::Status(404))
+    }
+
     /// `GET /Items/{id}/Images/Primary` (`BRW-3`, `PERF-2`).
     pub async fn poster(
         &self,
@@ -346,6 +445,23 @@ impl Client {
     ) -> Result<glib::Bytes, Error> {
         let path = format!(
             "/Items/{}/Images/Primary?maxWidth={POSTER_WIDTH}&tag={}",
+            escape(id),
+            escape(tag)
+        );
+        self.send("GET", address, &path, Some(token), None).await
+    }
+
+    /// `GET /Items/{id}/Images/Backdrop` (`LOOK-13`): wide art, at most `max_width` px across.
+    pub async fn backdrop(
+        &self,
+        address: &str,
+        token: &str,
+        id: &str,
+        tag: &str,
+        max_width: u32,
+    ) -> Result<glib::Bytes, Error> {
+        let path = format!(
+            "/Items/{}/Images/Backdrop?maxWidth={max_width}&tag={}",
             escape(id),
             escape(tag)
         );
@@ -367,6 +483,9 @@ impl Client {
     }
 }
 
+/// The most results a search shows (`BRW-10`).
+pub const SEARCH_LIMIT: u64 = 60;
+
 /// Items per library request (`PERF-5`).
 pub const LIBRARY_PAGE: u64 = 100;
 
@@ -378,7 +497,7 @@ fn escape(s: &str) -> String {
 }
 
 /// What the browse screens need of a Jellyfin item (`BRW-3`, `BRW-4`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -388,6 +507,40 @@ pub struct Item {
     /// The image tag of the primary image, when the item has one (`PERF-2`).
     pub poster_tag: Option<String>,
     pub is_folder: bool,
+    /// Jellyfin's `Type`: `Movie`, `Series`, `Season`, `Episode` and so on.
+    pub kind: String,
+    pub series_id: Option<String>,
+    pub series_name: String,
+    pub season: Option<i64>,
+    pub episode: Option<i64>,
+    /// `UserData`: where the user stopped, in ticks, and whether it counts as watched.
+    pub position_ticks: i64,
+    pub played: bool,
+    /// The item whose backdrop to show: its own, else its series' or parent's (`LOOK-13`).
+    pub backdrop_id: Option<String>,
+    /// The image tag of that backdrop (`PERF-2`).
+    pub backdrop_tag: Option<String>,
+    /// `OfficialRating`, such as `PG-13` (`LOOK-15`).
+    pub rating: String,
+}
+
+/// Which item has the art to show behind this one, and its image tag (`LOOK-13`).
+fn backdrop(i: &Value) -> (Option<String>, Option<String>) {
+    let first = |k: &str| {
+        i[k].as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+    };
+    if let Some(tag) = first("BackdropImageTags") {
+        (i["Id"].as_str().map(str::to_owned), Some(tag.to_owned()))
+    } else if let Some(tag) = first("ParentBackdropImageTags") {
+        (
+            i["ParentBackdropItemId"].as_str().map(str::to_owned),
+            Some(tag.to_owned()),
+        )
+    } else {
+        (None, None)
+    }
 }
 
 impl Item {
@@ -409,6 +562,28 @@ impl Item {
         if let Some(t) = &self.poster_tag {
             v["ImageTags"] = json!({ "Primary": t });
         }
+        v["Type"] = json!(self.kind);
+        v["SeriesName"] = json!(self.series_name);
+        v["OfficialRating"] = json!(self.rating);
+        v["UserData"] =
+            json!({ "PlaybackPositionTicks": self.position_ticks, "Played": self.played });
+        if let Some(s) = &self.series_id {
+            v["SeriesId"] = json!(s);
+        }
+        if let Some(n) = self.season {
+            v["ParentIndexNumber"] = json!(n);
+        }
+        if let Some(n) = self.episode {
+            v["IndexNumber"] = json!(n);
+        }
+        if let (Some(id), Some(tag)) = (&self.backdrop_id, &self.backdrop_tag) {
+            if *id == self.id {
+                v["BackdropImageTags"] = json!([tag]);
+            } else {
+                v["ParentBackdropImageTags"] = json!([tag]);
+                v["ParentBackdropItemId"] = json!(id);
+            }
+        }
         v
     }
 }
@@ -421,6 +596,7 @@ pub fn parse_items(v: &Value) -> Vec<Item> {
         .map(|a| {
             a.iter()
                 .filter_map(|i| {
+                    let (backdrop_id, backdrop_tag) = backdrop(i);
                     Some(Item {
                         id: i["Id"].as_str()?.to_owned(),
                         name: i["Name"].as_str()?.to_owned(),
@@ -429,6 +605,18 @@ pub fn parse_items(v: &Value) -> Vec<Item> {
                         minutes: i["RunTimeTicks"].as_i64().map(|t| t / 600_000_000),
                         poster_tag: i["ImageTags"]["Primary"].as_str().map(str::to_owned),
                         is_folder: i["IsFolder"].as_bool().unwrap_or(false),
+                        kind: i["Type"].as_str().unwrap_or_default().to_owned(),
+                        series_id: i["SeriesId"].as_str().map(str::to_owned),
+                        series_name: i["SeriesName"].as_str().unwrap_or_default().to_owned(),
+                        season: i["ParentIndexNumber"].as_i64(),
+                        episode: i["IndexNumber"].as_i64(),
+                        position_ticks: i["UserData"]["PlaybackPositionTicks"]
+                            .as_i64()
+                            .unwrap_or(0),
+                        played: i["UserData"]["Played"].as_bool().unwrap_or(false),
+                        backdrop_id,
+                        backdrop_tag,
+                        rating: i["OfficialRating"].as_str().unwrap_or_default().to_owned(),
                     })
                 })
                 .collect()
@@ -453,6 +641,9 @@ fn classify(e: &glib::Error) -> Error {
         Error::Unreachable
     }
 }
+
+pub mod playback;
+pub use playback::*;
 
 #[cfg(test)]
 mod tests;

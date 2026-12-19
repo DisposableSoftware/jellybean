@@ -5,11 +5,14 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists. DIR/count holds the number of titles a library has (default 18),
-DIR/latency the milliseconds every answer waits and DIR/poster-latency the same for posters."""
-import functools, http.server, json, os, struct, sys, time, urllib.parse, zlib
+when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
+and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
+byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
+DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; paged with
+startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/extra-rows makes Next Up and Latest answer with titles."""
+import functools, http.server, json, os, re, struct, sys, time, urllib.parse, zlib
 
-d = sys.argv[1]
+d = d_dir = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
 
 TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942, 102),
@@ -18,6 +21,24 @@ TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942
           ("Jaws", 1975, 124), ("Kes", 1969, 110), ("Leon", 1994, 110),
           ("Metropolis", 1927, 150), ("Nosferatu", 1922, 94), ("Oldboy", 2003, 120),
           ("Parasite", 2019, 132), ("Quiz Show", 1994, 133), ("Ran", 1985, 160)]
+SERIES = {"s1": ("Severance", [("sea11", "Season 1", [("e11", "Good News", 1), ("e12", "Half Loop", 2), ("e13", "In Perpetuity", 3)]),
+                                      ("sea12", "Season 2", [("e21", "Hello Ms Cobel", 1), ("e22", "Goodbye Mrs Selvig", 2)])]),
+          "s2": ("Tracker", [("sea21", "Season 1", [("e31", "Pilot", 1), ("e32", "Second", 2)])])}
+
+
+def episode(sid, n_season, e):
+    series, seasons = SERIES[sid]
+    ep = item(e[0], e[1], mins=2, kind="Episode")
+    ep.update({"SeriesId": sid, "SeriesName": series, "ParentIndexNumber": n_season, "IndexNumber": e[2]})
+    return ep
+
+
+def all_episodes(sid):
+    return [episode(sid, n + 1, e) for n, (_, _, eps) in enumerate(SERIES[sid][1]) for e in eps]
+
+
+NO_BACKDROP = {"t2", "t5"}
+
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
 
@@ -37,8 +58,8 @@ def png(r, g, b, w=400, h=600):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
-def item(i, name, year=None, mins=None, folder=False, poster=True):
-    d = {"Id": i, "Name": name, "IsFolder": folder,
+def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie"):
+    d = {"Id": i, "Name": name, "IsFolder": folder, "Type": kind,
          "Overview": ("A film, " + name + ", told in a few sentences so the page has something to show. ") * 3}
     if year:
         d["ProductionYear"] = year
@@ -46,6 +67,19 @@ def item(i, name, year=None, mins=None, folder=False, poster=True):
         d["RunTimeTicks"] = mins * 600_000_000
     if poster:
         d["ImageTags"] = {"Primary": "tag"}
+    if kind in ("Movie", "Series") and i not in NO_BACKDROP:
+        d["BackdropImageTags"] = ["tag"]
+        d["OfficialRating"] = ["PG-13", "R", "PG"][sum(i.encode()) % 3]
+    if kind == "Episode":
+        d["ParentBackdropImageTags"] = ["tag"]
+        d["ParentBackdropItemId"] = "t3"
+    pos = os.path.join(d_dir, "pos-" + i)
+    if os.path.exists(os.path.join(d_dir, "played-" + i)):
+        d["UserData"] = {"PlaybackPositionTicks": 0, "Played": True}
+    elif os.path.exists(pos):
+        ticks = int(open(pos).read())
+        d["UserData"] = {"PlaybackPositionTicks": 0 if ticks > 0.9 * (mins or 1) * 600_000_000 else ticks,
+                         "Played": ticks > 0.9 * (mins or 1) * 600_000_000}
     return d
 
 
@@ -67,11 +101,50 @@ class H(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def serve_video(self):
+        path = os.path.join(d, "video.mkv")
+        if not os.path.exists(path) or os.path.exists(os.path.join(d, "hide-video")):
+            self.reply(404)
+            return
+        size = os.path.getsize(path)
+        start, end, status = 0, size - 1, 200
+        m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        if m:
+            status = 206
+            if m.group(1):
+                start = int(m.group(1))
+                end = int(m.group(2)) if m.group(2) else size - 1
+            else:
+                start = max(size - int(m.group(2)), 0)
+        end = min(end, size - 1)
+        self.send_response(status)
+        self.send_header("Content-Type", "video/x-matroska")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(end - start + 1))
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        try:
+            with open(path, "rb") as f:
+                f.seek(start)
+                left = end - start + 1
+                while left > 0:
+                    chunk = f.read(min(65536, left))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def handle_any(self):
         n = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(n).decode() if n else ""
         with open(os.path.join(d, "log"), "a") as f:
             f.write(f"{self.command} {self.path} {self.headers.get('Authorization', '')}\n")
+        if self.command == "POST" and body:
+            with open(os.path.join(d, "bodies"), "a") as f:
+                f.write(f"{self.path} {body}\n")
         p = self.path.split("?")[0]
         pause = knob("poster-latency" if p.endswith("/Images/Primary") else "latency")
         if pause:
@@ -99,28 +172,109 @@ class H(http.server.BaseHTTPRequestHandler):
             if os.path.exists(os.path.join(d, "no-resume")):
                 self.reply(200, {"Items": [], "TotalRecordCount": 0})
             else:
-                self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])], "TotalRecordCount": 4})
+                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])]
+                for n, it in enumerate(items):
+                    if "UserData" not in it and os.path.exists(os.path.join(d, "resume-progress")):
+                        it["UserData"] = {"PlaybackPositionTicks": it["RunTimeTicks"] * (n + 1) // 6, "Played": False}
+                self.reply(200, {"Items": items, "TotalRecordCount": 4})
         elif p == "/Shows/NextUp":
-            self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[4:7], 4)], "TotalRecordCount": 3})
+            self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[4:7], 4)] if os.path.exists(os.path.join(d, "extra-rows")) else [], "TotalRecordCount": 3})
         elif p == "/Items/Latest":
-            self.reply(200, [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[8:14], 8)])
+            self.reply(200, [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[8:14], 8)] if os.path.exists(os.path.join(d, "extra-rows")) else [])
         elif p == "/Items":
-            if os.path.exists(os.path.join(d, "fail-items")):
+            if os.path.exists(os.path.join(d, "slow-items")):
+                time.sleep(3)
+            if os.path.exists(os.path.join(d, "empty-items")):
+                self.reply(200, {"Items": [], "TotalRecordCount": 0})
+            elif os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
-            else:
+            elif "searchTerm=" in self.path:
+                term = urllib.parse.unquote(self.path.split("searchTerm=")[1].split("&")[0]).lower()
+                found = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES) if term in t.lower()]
+                found += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items() if term in v[0].lower()]
+                found += [e for sid in SERIES for e in all_episodes(sid) if term in e["Name"].lower() or term in SERIES[sid][0].lower()]
+                self.reply(200, {"Items": found[:60], "TotalRecordCount": len(found)})
+            elif "ids=" in self.path:
+                i = self.path.split("ids=")[1].split("&")[0]
+                found = [e for sid in SERIES for e in all_episodes(sid) if e["Id"] == i]
+                if found:
+                    self.reply(200, {"Items": found, "TotalRecordCount": 1})
+                elif i in SERIES:
+                    self.reply(200, {"Items": [item(i, SERIES[i][0], folder=True, kind="Series")], "TotalRecordCount": 1})
+                else:
+                    t, y, m = TITLES[int(i[1:]) % len(TITLES)]
+                    self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
+            elif knob("count"):
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-                count = knob("count")
-                total = int(count) if count else len(TITLES)
+                total = int(knob("count"))
                 start = int(q.get("startIndex", ["0"])[0])
                 limit = int(q.get("limit", [str(total)])[0])
                 items = []
                 for n in range(start, min(total, start + limit)):
                     t, y, m = TITLES[n % len(TITLES)]
-                    items.append(item("t%d" % n, "%s %05d" % (t, n) if count else t, y, m))
+                    items.append(item("t%d" % n, "%s %05d" % (t, n), y, m))
                 self.reply(200, {"Items": items, "TotalRecordCount": total, "StartIndex": start})
+            else:
+                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
+                items += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items()]
+                self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
+        elif p.startswith("/Shows/") and p.endswith("/Seasons"):
+            sid = p.split("/")[2]
+            seasons = [dict(item(sid_, name, folder=True, kind="Season"), IndexNumber=n + 1)
+                       for n, (sid_, name, _) in enumerate(SERIES[sid][1])]
+            self.reply(200, {"Items": seasons, "TotalRecordCount": len(seasons)})
+        elif p.startswith("/Shows/") and p.endswith("/Episodes"):
+            sid = p.split("/")[2]
+            eps = all_episodes(sid)
+            if "seasonId=" in self.path:
+                want = self.path.split("seasonId=")[1].split("&")[0]
+                ids = [e[0] for sid_, _, es in SERIES[sid][1] if sid_ == want for e in es]
+                eps = [e for e in eps if e["Id"] in ids]
+            self.reply(200, {"Items": eps, "TotalRecordCount": len(eps)})
+        elif p.startswith("/UserPlayedItems/"):
+            i = p.split("/")[2]
+            flag = os.path.join(d, "played-" + i)
+            if os.path.exists(os.path.join(d, "fail-played")):
+                self.reply(500)
+                return
+            if self.command == "POST":
+                open(flag, "w").close()
+            elif os.path.exists(flag):
+                os.remove(flag)
+            self.reply(200, {})
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
-            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100)
+            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100, *((320, 180) if "/Items/e" in p else (200, 300)))
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif p.startswith("/Items/") and p.endswith("/PlaybackInfo"):
+            if os.path.exists(os.path.join(d, "fail-playback")):
+                self.reply(500)
+                return
+            i = p.split("/")[2]
+            self.reply(200, {"PlaySessionId": "PS1", "MediaSources": [{
+                "Id": "ms-" + i, "SupportsDirectPlay": True, "SupportsDirectStream": True,
+                "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": -1,
+                "MediaStreams": [
+                    {"Index": 0, "Type": "Video", "Codec": "h264"},
+                    {"Index": 1, "Type": "Audio", "Language": "eng", "Codec": "aac", "Channels": 2, "IsDefault": True},
+                    {"Index": 2, "Type": "Audio", "Language": "fra", "Codec": "aac", "Channels": 2},
+                    {"Index": 3, "Type": "Subtitle", "Language": "eng", "Codec": "subrip"},
+                    {"Index": 4, "Type": "Subtitle", "Language": "fra", "Codec": "subrip"}]}]})
+        elif p.startswith("/Videos/") and p.endswith("/stream"):
+            self.serve_video()
+        elif p.startswith("/Sessions/Playing"):
+            if p.endswith("/Stopped"):
+                b = json.loads(body or "{}")
+                with open(os.path.join(d, "pos-" + b.get("ItemId", "x")), "w") as f:
+                    f.write(str(b.get("PositionTicks", 0)))
+            self.reply(204)
+        elif p.startswith("/Items/") and p.endswith("/Images/Backdrop"):
+            n = sum(p.encode()) % 7
+            body = png(40 + n * 20, 50 + (n * 37) % 100, 90 + (n * 29) % 120, 640, 360)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
@@ -131,7 +285,7 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.reply(404)
 
-    do_GET = do_POST = handle_any
+    do_GET = do_POST = do_DELETE = handle_any
 
     def log_message(self, *a):
         pass

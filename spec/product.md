@@ -11,9 +11,9 @@ A controller-first Jellyfin client for the Steam Deck and Steam Machine, built f
 | `PROD-3` | Simple toolchain: `cargo` inside a Nix devshell, nothing else. | done |
 | `PROD-4` | Easy NixOS integration. | done (see `INT-20`…`INT-24`) |
 | `PROD-5` | Every action has a keybinding users can change (see [keybindings.md](keybindings.md)). | done (ongoing constraint) |
-| `PROD-6` | Browse and play media from one Jellyfin server: sign in, libraries, search, continue watching, playback with audio and subtitle selection, and watched-state reporting. | planned |
+| `PROD-6` | Browse and play media from one Jellyfin server: sign in, libraries, search, continue watching, playback with audio and subtitle selection, and watched-state reporting. | partial: every part is built and checked against a fake Jellyfin server (`BRW`, `PLAY`); nothing has been played from a real server yet (`ACCT-10`, `INT-44`) |
 | `PROD-7` | Every screen works with a gamepad alone (through Steam Input, as keys, `KEY-10`), and with a TV remote over HDMI-CEC (`KEY-9`). CEC remotes arrive as ordinary key events, so the app maps keys and has no CEC-specific code unless a spec row says otherwise. | planned |
-| `PROD-8` | Video plays through libmpv with hardware decoding and direct play where the server allows it. | planned |
+| `PROD-8` | Video plays through libmpv with hardware decoding and direct play where the server allows it. | partial: libmpv plays with software decoding and direct play against the fake server; hardware decoding is on (`hwdec=vaapi,vaapi-copy`) but unconfirmed (`PLAY-3`) |
 | `PROD-9` | Runs in Steam Game Mode as a non-Steam game, and in a desktop session. | planned |
 
 ## Style guide

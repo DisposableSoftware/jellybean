@@ -92,7 +92,12 @@ pub struct Nav {
 
 impl Nav {
     pub fn new(window: &gtk::ApplicationWindow, shared: Rc<Shared>) -> Rc<Self> {
-        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(120)
+            .build();
         let bar = gtk::Box::builder()
             .spacing(24)
             .halign(gtk::Align::Center)
@@ -139,6 +144,7 @@ impl Nav {
         }
         let pages = self.pages.borrow();
         let Some(page) = pages.last() else { return };
+        self.bar.set_visible(!page.hints.is_empty());
         for (text, binding) in &page.hints {
             let text = match keys::label(binding) {
                 Some(key) => format!("{key}  {text}"),
@@ -199,6 +205,12 @@ impl Nav {
         if let Some(page) = self.pages.borrow_mut().last_mut() {
             page.tasks.push(handle);
         }
+    }
+
+    /// Removes the screen on top without showing the one below: a screen that is replaced
+    /// at once by another (`BRW-8`).
+    pub(crate) fn drop_top(&self) {
+        self.pop_one();
     }
 
     fn pop_one(&self) {
@@ -371,6 +383,7 @@ pub fn server_list(nav: &Rc<Nav>) {
     let status = note("");
     page.append(&status);
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    rows.add_css_class("focus-room");
     let servers = nav.shared.accounts.borrow().servers.clone();
     let mut first = None;
     for server in &servers {
@@ -581,6 +594,7 @@ fn add_server(nav: &Rc<Nav>) {
     let found_label = note("Looking for servers on this network…");
     page.append(&found_label);
     let found_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    found_box.add_css_class("focus-room");
     page.append(&scrolled(&found_box));
     let enter = text_button("Enter address");
     enter.connect_clicked(glib::clone!(

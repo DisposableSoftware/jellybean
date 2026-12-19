@@ -1051,3 +1051,126 @@ fn the_version_check_needs_status_zero_within_the_limit() {
     );
     assert!(started.elapsed() < Duration::from_secs(6));
 }
+
+#[test]
+fn an_update_waits_while_the_player_is_open_and_then_runs() {
+    let image = good_image();
+    let s = setup(
+        "playing-waits",
+        "v0.2.0",
+        image.clone(),
+        None,
+        Some(sha(&image)),
+        None,
+    );
+    let u = updater(&s, true);
+    u.run_check.set(!binfmt_appimage());
+    crate::test_support::warm_up();
+    let ctx = glib::MainContext::new();
+    ctx.with_thread_default(|| {
+        let until = |ctx: &glib::MainContext, secs: u64, done: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(secs);
+            while !done() && std::time::Instant::now() < end {
+                ctx.iteration(false);
+            }
+        };
+        let u2 = u.clone();
+        ctx.block_on(async move { u2.check(true).await });
+        assert!(matches!(u.state(), State::Available(_)));
+        u.set_playing(true);
+        let u2 = u.clone();
+        let handle = ctx.spawn_local(async move { u2.update().await });
+        let end = std::time::Instant::now() + Duration::from_millis(900);
+        while std::time::Instant::now() < end {
+            ctx.iteration(false);
+        }
+        assert!(matches!(u.state(), State::Available(_)), "{:?}", u.state());
+        assert_eq!(s.fake.requests("/download"), 0, "nothing was fetched");
+        assert!(!with_suffix(&s.appimage, ".new").exists());
+        u.set_playing(false);
+        until(&ctx, 20, &|| matches!(u.state(), State::Ready(_)));
+        assert_eq!(u.state(), State::Ready("0.2.0".into()));
+        assert_eq!(std::fs::read(&s.appimage).unwrap(), image, "swapped after");
+        drop(handle);
+    })
+    .unwrap();
+}
+
+#[test]
+fn playback_that_starts_during_a_download_cancels_it_and_it_begins_again_after() {
+    let img = {
+        let mut b = good_image();
+        b.resize(400_000, 7);
+        b
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", l.local_addr().unwrap());
+    let json = release(&origin, "v0.2.0", &img, &sha(&img), None, None).to_string();
+    let mut slow = ok(img.clone());
+    slow.slow = true;
+    let fake = serve_on(
+        l,
+        vec![
+            ("/releases/latest".into(), ok(json)),
+            (
+                "/download/v0.2.0/SHA256SUMS".into(),
+                ok(format!("{}  Jellybean-0.2.0-x86_64.AppImage\n", sha(&img))),
+            ),
+            (
+                "/download/v0.2.0/Jellybean-0.2.0-x86_64.AppImage".into(),
+                slow,
+            ),
+        ],
+    );
+    let dir = temp("playing-cancels");
+    let appimage = dir.join("Jellybean.AppImage");
+    std::fs::write(&appimage, fake_appimage(true, "true")).unwrap();
+    let src = Source::local(format!("{}/releases/latest", fake.origin)).unwrap();
+    let u = Updater::new(
+        src,
+        Some(appimage.clone()),
+        dir.join("state/jellybean"),
+        VERSION_NOW,
+        true,
+    );
+    crate::test_support::warm_up();
+    let ctx = glib::MainContext::new();
+    ctx.with_thread_default(|| {
+        let until = |secs: u64, done: &dyn Fn() -> bool| {
+            let end = std::time::Instant::now() + Duration::from_secs(secs);
+            while !done() && std::time::Instant::now() < end {
+                ctx.iteration(false);
+            }
+        };
+        let u2 = u.clone();
+        ctx.block_on(async move { u2.check(true).await });
+        let u2 = u.clone();
+        let handle = ctx.spawn_local(async move { u2.update().await });
+        let new = with_suffix(&appimage, ".new");
+        until(
+            5,
+            &|| matches!(u.state(), State::Downloading(d, _) if d > 0),
+        );
+        assert!(new.exists(), "a partial download is on disk");
+        u.set_playing(true);
+        until(5, &|| !new.exists());
+        assert!(!new.exists(), "playback deleted the partial download");
+        until(2, &|| matches!(u.state(), State::Available(_)));
+        assert!(matches!(u.state(), State::Available(_)), "{:?}", u.state());
+        assert_eq!(
+            std::fs::read(&appimage).unwrap(),
+            fake_appimage(true, "true"),
+            "the running file is untouched"
+        );
+        let asked = fake.requests("/download/v0.2.0/Jellybean");
+        u.set_playing(false);
+        until(5, &|| fake.requests("/download/v0.2.0/Jellybean") > asked);
+        assert!(
+            fake.requests("/download/v0.2.0/Jellybean") > asked,
+            "it started again once the player closed"
+        );
+        handle.abort();
+        drop(handle);
+    })
+    .unwrap();
+}

@@ -19,7 +19,7 @@ These bring the template in line with the [style guide](https://github.com/Dispo
 Built requirements that are not fully verified. Clear these before starting new planned work.
 
 - `KEY-7`: wait for the app menu and the first screen with options.
-- `KEY-8`: wait for the player screen.
+- `KEY-8`: press `Shift+N` and `Shift+P` on a keyboard, and the next and previous keys on a CEC remote, while an episode plays.
 - `KEY-9`: try a CEC remote on a Steam Machine (`wev` for the key names).
 - `ACCT-5`, `ACCT-6`: list servers from a real discovery reply on a LAN.
 - `ACCT-10`: Quick Connect against a real Jellyfin server (also the code-expiry status).
@@ -31,4 +31,22 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `BRW-5`, `BRW-6`: drive the 401 and unreachable paths and the cancel through the browse screens.
 - `UPD-7`: add a step to `scripts/manual/steam-install.sh`: a rerun of the installer after the app swapped its own AppImage is `already installed`.
 - `UPD-8`: restart through Steam on a Steam Machine (Steam keeps tracking the new copy).
+- `PLAY-2`, `PLAY-6`, `PLAY-7`, `BRW-7`, `BRW-8`: play from a real Jellyfin server: a direct play, a transcoded (HLS) title, an external subtitle file, the watched state after the end, a series from a real library.
+- `PLAY-3`: hardware decoding (`hwdec-current`), sound and the 5 s first-frame time on a Steam Machine and a Deck; the same from the AppImage (`PKG-16`).
+- `PLAY-10`: a file that fails midway keeps its position and offers `Try again`.
 
+
+## 1.0 definition
+
+Jellybean 1.0 is a couch app: a user signs in once, finds something in seconds, and it plays without stalls. Three bars, in this order:
+
+1. **Solid streaming.** A title starts within 3 s on a LAN, seeks within 1 s, and never freezes the UI. A bad network shows buffering, then recovers or says why not; it never leaves a black screen. Direct play where possible; a transcode (HLS, with a bitrate cap the user can set) when the server or network needs it. Tested against throttled, flaky and refusing fake servers.
+2. **Snappy.** Cold start to the first screen under 1 s on a Deck; focus moves within one frame; posters appear from a disk cache, not the network; nothing on the main loop waits on I/O, libmpv or the network. Libraries of thousands of items scroll smoothly (paging past 200).
+3. **Slick.** A designed TV look beyond the first-cut cards: backdrops and hero art, Next Up and Latest rows, a considered title page, motion that is fast and gentle (focus, page changes), loading skeletons instead of `Loading…`, a player overlay worth looking at. Style guide rules still win where they apply.
+
+Not in 1.0: music, Live TV, downloads, profiles, admin.
+
+Workstreams (one owner each; keep commits small and spec-first):
+- **Streaming** (`src/player.rs`, `src/mpv.rs`, `src/jellyfin/playback.rs`): `STRM` rows.
+- **Performance** (`src/jellyfin.rs`, `src/browse.rs` data paths, caches, start-up): `PERF` rows.
+- **Design** (`src/theme.rs`, widget layout in `src/browse.rs` and the player overlay's looks): `LOOK` rows.

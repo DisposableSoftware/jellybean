@@ -24,6 +24,7 @@ PORT=$(cat "$FAKE/port")
 echo "${PERF_ITEMS:-5000}" >"$FAKE/count"
 echo "${PERF_LATENCY:-40}" >"$FAKE/latency"
 echo "${PERF_POSTER_LATENCY:-30}" >"$FAKE/poster-latency"
+touch "$FAKE/extra-rows"
 printf '[device]\nid=perfdevice\n\n[server s1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' \
   "$PORT" >"$T/state/jellybean/accounts.ini"
 
@@ -43,10 +44,12 @@ wait_ev home_content
 say home_time_to_content_ms $(($(ev home_content) - $(ev home_open)))
 say home_click_to_content_ms $(($(ev home_content) - $(ev server_list)))
 sleep 3
+[ -n "${OUT:-}" ] && shot "$OUT/perf-home.png"
 
-keys -k Down; keys -k Down; keys -k Down; keys -k Return
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Return
 wait_ev library_content
 say library_open_ms $(($(ev library_content) - $(ev library_open)))
+[ -n "${OUT:-}" ] && { sleep 2; shot "$OUT/perf-library.png"; }
 sleep 4
 say library_first_visit_posters_requested "$(posters)"
 MOVES=${PERF_MOVES:-40}
@@ -72,7 +75,7 @@ tail -n +"$L0" "$LOGF" | awk '$2=="sample"{split($4,a,"="); if(a[2]>m)m=a[2]} EN
 
 P1=$(posters)
 keys -k Escape; sleep 1
-keys -k Down; keys -k Down; keys -k Down; keys -k Return
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Return
 wait_ev library_content 2
 say library_second_open_ms $(($(ev library_content 2) - $(ev library_open 2)))
 sleep 4

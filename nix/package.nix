@@ -6,6 +6,8 @@
   installShellFiles,
   gtk4,
   libsoup_3,
+  mpv-unwrapped,
+  libglvnd,
   glib-networking,
 }:
 let
@@ -35,6 +37,8 @@ rustPlatform.buildRustPackage {
   buildInputs = [
     gtk4
     libsoup_3
+    mpv-unwrapped
+    libglvnd
     glib-networking
   ];
 

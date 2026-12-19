@@ -18,20 +18,15 @@ pub fn dir() -> PathBuf {
     glib::user_cache_dir().join("jellybean").join("posters")
 }
 
-/// The file name for a poster: the item, the image tag and the width asked for (`PERF-2`).
-pub fn key(id: &str, tag: &str, width: u32) -> String {
+/// The file name for a picture: `p` (a poster) or `b` (a backdrop), the item, the image tag
+/// and the width asked for (`PERF-2`). The parts have no `-` inside.
+pub fn key(kind: &str, id: &str, tag: &str, width: u32) -> String {
     let clean = |s: &str| {
         s.chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || c == '-' {
-                    c
-                } else {
-                    '_'
-                }
-            })
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
             .collect::<String>()
     };
-    format!("{}-{}-{width}", clean(id), clean(tag))
+    format!("{kind}-{}-{}-{width}", clean(id), clean(tag))
 }
 
 fn file(dir: &Path, key: &str) -> gio::File {
@@ -186,9 +181,10 @@ mod tests {
     /// `PERF-2`: item, tag and width name the file; odd characters can't leave the folder.
     #[test]
     fn the_key_names_item_tag_and_width() {
-        assert_eq!(key("abc123", "9f", 400), "abc123-9f-400");
-        assert_eq!(key("../x", "a/b", 400), "___x-a_b-400");
-        assert_ne!(key("a", "t1", 400), key("a", "t2", 400));
+        assert_eq!(key("p", "abc123", "9f", 400), "p-abc123-9f-400");
+        assert_eq!(key("b", "../x", "a-b", 640), "b-___x-a_b-640");
+        assert_ne!(key("p", "a", "t1", 400), key("p", "a", "t2", 400));
+        assert_ne!(key("p", "a", "t", 400), key("b", "a", "t", 400));
     }
 
     /// `PERF-3`: nothing under the bound; over it, the oldest go until the target.

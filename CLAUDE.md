@@ -52,15 +52,22 @@ src/address.rs     what the user types for a server address                  ACC
 src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT-8, ACCT-14, ACCT-15
 src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
 src/discovery.rs   LAN discovery over UDP 7359                               ACCT-6
-src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-9
+src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-10
 scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
 src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
 scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers from the fake server  PERF
-src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 LOOK-10 LOOK-11
-src/browse.rs      home, library (virtual grid, pages) and title screens, cards, poster jobs   BRW-1 to BRW-6 PERF-4 to PERF-6 PERF-8 to PERF-10
 src/imagecache.rs  the poster cache on disk and the last decoded posters in memory   PERF-2 PERF-3 PERF-4
 src/homecache.rs   the last home rows on disk                                  PERF-9
+src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
+src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs   BRW-1 to BRW-10, LOOK-13 to LOOK-18, PERF-4 to PERF-10
+src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
+src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports  PLAY-1 to PLAY-11 KEY-8, LOOK-20
+src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
+src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
+scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
+scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
+scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests
@@ -72,7 +79,7 @@ scripts/release.sh  bump, commit "Jellybean X.Y.Z", tag, draft notes (no push)
 data/              desktop entry, metainfo, icon, config.example.ini +
                    keybindings.example.ini (first-run files)                 CONF-2
                    jellybean.1 (man page, checked by spec_tests)                  INT-32
-nix/appimage.nix     the AppImage: closure + Mesa + patched AppRun (PKG-1 to PKG-6)
+nix/appimage.nix     the AppImage: closure + Mesa + libmpv + patched AppRun (PKG-1 to PKG-6, PKG-16)
 scripts/build-appimage.sh  nix build .#appimage into dist/
 scripts/install-steamos.sh  the SteamOS one-command installer (curl | bash), ported from Anchorage's  PKG-8 to PKG-14
 scripts/release-assets.sh  stages dist/vX.Y.Z/ for a release                    PKG-7

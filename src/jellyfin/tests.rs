@@ -91,7 +91,8 @@ pub fn fake(routes: &[(&str, &[(u16, &str)])]) -> Fake {
                     let mut table = table.lock().unwrap();
                     let found = table
                         .iter_mut()
-                        .find(|(route, _)| key.starts_with(route.as_str()));
+                        .filter(|(route, _)| key.starts_with(route.as_str()))
+                        .max_by_key(|(route, _)| route.len());
                     found.map(|(_, (answers, next))| {
                         let a = answers[(*next).min(answers.len() - 1)].clone();
                         *next += 1;
@@ -404,7 +405,8 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
             overview: "In space.".into(),
             minutes: Some(119),
             poster_tag: Some("t1".into()),
-            is_folder: false
+            is_folder: false,
+            ..Default::default()
         }
     );
     assert!(views[1].poster_tag.is_none() && views[1].is_folder && views[1].year.is_none());
@@ -457,35 +459,280 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
     );
 }
 
-/// `PERF-10`: Next Up answers with `Items`, Latest with a bare list; both ask for 20.
+/// `LOOK-13`, `LOOK-15`: a backdrop is a request for wide art; an item names the item whose
+/// art to show, and its rating.
 #[test]
-fn next_up_and_latest_are_read() {
-    let s = fake(&[
-        ("GET /Shows/NextUp?userId=u%201", &[(200, ITEMS)]),
+fn a_backdrop_is_wide_art_and_an_item_names_whose_to_show() {
+    let s = fake(&[(
+        "GET /Items/a1/Images/Backdrop?maxWidth=1280",
+        &[(200, "JPEG")],
+    )]);
+    let c = Client::new("d");
+    assert_eq!(
+        &run(c.backdrop(&s.address, "TOK", "a1", "bt", 1280)).unwrap()[..],
+        b"JPEG"
+    );
+    let v: Value = serde_json::from_str(
+        r#"{"Items":[
+ {"Id":"m","Name":"Own","BackdropImageTags":["x"],"OfficialRating":"PG-13"},
+ {"Id":"e","Name":"Episode","BackdropImageTags":[],"ParentBackdropImageTags":["y"],"ParentBackdropItemId":"series"},
+ {"Id":"n","Name":"None","BackdropImageTags":[]}]}"#,
+    )
+    .unwrap();
+    let items = parse_items(&v);
+    assert_eq!(items[0].backdrop_id.as_deref(), Some("m"));
+    assert_eq!(items[0].rating, "PG-13");
+    assert_eq!(items[1].backdrop_id.as_deref(), Some("series"));
+    assert_eq!(items[2].backdrop_id, None);
+}
+
+const DIRECT: &str = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"ms1","SupportsDirectPlay":true,"SupportsDirectStream":true,"DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
+ {"Index":0,"Type":"Video","Codec":"h264"},
+ {"Index":1,"Type":"Audio","Language":"eng","Codec":"ac3","Channels":6,"IsDefault":true},
+ {"Index":2,"Type":"Subtitle","Language":"eng","Codec":"subrip","IsExternal":true,"DeliveryUrl":"/Videos/it1/ms1/Subtitles/2/0/Stream.srt"}]}]}"#;
+const TRANSCODE: &str = r#"{"PlaySessionId":"ps2","MediaSources":[{"Id":"ms9","SupportsDirectPlay":false,"SupportsDirectStream":false,"TranscodingUrl":"/videos/it1/master.m3u8?MediaSourceId=ms9","MediaStreams":[]}]}"#;
+
+#[test]
+fn playback_info_asks_with_a_profile_and_plays_the_file_directly() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, DIRECT)])]);
+    let c = Client::new("dev");
+    let info = run(c.playback_info(&f.address, "tok", "u1", "it1", 123)).unwrap();
+    let req = f.reqs.lock().unwrap()[0].clone();
+    assert!(req.auth.contains("Token=\"tok\""));
+    let body: Value = serde_json::from_str(&req.body).unwrap();
+    assert_eq!(body["UserId"], "u1");
+    assert_eq!(body["StartTimeTicks"], 123);
+    assert_eq!(
+        body["DeviceProfile"]["DirectPlayProfiles"][0]["Type"],
+        "Video"
+    );
+    assert_eq!(info.method, PlayMethod::DirectPlay);
+    assert_eq!(info.play_session_id, "ps1");
+    assert_eq!(
+        info.url,
+        format!(
+            "{}/Videos/it1/stream?static=true&mediaSourceId=ms1&playSessionId=ps1",
+            f.address
+        )
+    );
+    assert!(!info.url.contains("tok") && !info.url.contains("api_key"));
+    assert_eq!(info.default_audio, Some(1));
+    assert_eq!(info.default_subtitle, None);
+    assert_eq!(info.streams.len(), 3);
+    assert_eq!(
+        info.streams[2].external_url.as_deref(),
+        Some(format!("{}/Videos/it1/ms1/Subtitles/2/0/Stream.srt", f.address).as_str())
+    );
+}
+
+#[test]
+fn a_source_the_server_transcodes_plays_its_transcoding_url() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, TRANSCODE)])]);
+    let c = Client::new("dev");
+    let info = run(c.playback_info(&f.address, "tok", "u1", "it1", 0)).unwrap();
+    assert_eq!(info.method, PlayMethod::Transcode);
+    assert_eq!(
+        info.url,
+        format!("{}/videos/it1/master.m3u8?MediaSourceId=ms9", f.address)
+    );
+    assert!(!info.url.contains("tok"));
+}
+
+#[test]
+fn no_playable_source_and_refusals_are_told_apart() {
+    crate::test_support::warm_up();
+    let f = fake(&[
         (
-            "GET /Items/Latest?userId=u%201",
-            &[(200, r#"[{"Id":"l1","Name":"Newest"},{"Name":"no id"}]"#)],
+            "POST /Items/none/PlaybackInfo",
+            &[(200, r#"{"MediaSources":[]}"#)],
+        ),
+        ("POST /Items/gone/PlaybackInfo", &[(401, "")]),
+        ("POST /Items/boom/PlaybackInfo", &[(500, "")]),
+    ]);
+    let c = Client::new("dev");
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "none", 0)),
+        Err(Error::NotPlayable)
+    );
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "gone", 0)),
+        Err(Error::Unauthorized)
+    );
+    assert_eq!(
+        run(c.playback_info(&f.address, "t", "u", "boom", 0)),
+        Err(Error::Status(500))
+    );
+    assert_eq!(
+        Error::NotPlayable.describe("x"),
+        "The server can't play this file"
+    );
+}
+
+#[test]
+fn reports_say_what_is_watched_and_how() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        ("POST /Sessions/Playing", &[(204, "")]),
+        ("POST /Sessions/Playing/Progress", &[(204, "")]),
+        ("POST /Sessions/Playing/Stopped", &[(204, "")]),
+    ]);
+    let c = Client::new("dev");
+    let mut r = Report {
+        item_id: "it1".into(),
+        media_source_id: "ms1".into(),
+        play_session_id: "ps1".into(),
+        position_ticks: 450_000_000,
+        paused: true,
+        audio: Some(2),
+        subtitle: None,
+        method: PlayMethod::DirectStream,
+        failed: false,
+    };
+    run(c.report(&f.address, "tok", ReportKind::Start, &r)).unwrap();
+    run(c.report(&f.address, "tok", ReportKind::Progress, &r)).unwrap();
+    r.subtitle = Some(4);
+    r.failed = true;
+    run(c.report(&f.address, "tok", ReportKind::Stopped, &r)).unwrap();
+    let reqs = f.reqs.lock().unwrap();
+    let body = |line: &str| -> Value {
+        let r = reqs.iter().find(|r| r.line == line).unwrap();
+        assert!(r.auth.contains("Token=\"tok\""));
+        serde_json::from_str(&r.body).unwrap()
+    };
+    let start = body("POST /Sessions/Playing");
+    assert_eq!(start["ItemId"], "it1");
+    assert_eq!(start["MediaSourceId"], "ms1");
+    assert_eq!(start["PlaySessionId"], "ps1");
+    assert_eq!(start["PositionTicks"], 450_000_000);
+    assert_eq!(start["IsPaused"], true);
+    assert_eq!(start["AudioStreamIndex"], 2);
+    assert_eq!(start["SubtitleStreamIndex"], -1, "off");
+    assert_eq!(start["PlayMethod"], "DirectStream");
+    assert_eq!(
+        body("POST /Sessions/Playing/Progress")["PositionTicks"],
+        450_000_000
+    );
+    let stopped = body("POST /Sessions/Playing/Stopped");
+    assert_eq!(stopped["PositionTicks"], 450_000_000);
+    assert_eq!(stopped["Failed"], true);
+    assert!(stopped.get("IsPaused").is_none());
+}
+
+#[test]
+fn an_item_comes_with_its_user_data() {
+    crate::test_support::warm_up();
+    let f = fake(&[(
+        "GET /Items?userId=u1&ids=e1",
+        &[(
+            200,
+            r#"{"Items":[{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesId":"s1","SeriesName":"Show","ParentIndexNumber":1,"IndexNumber":3,"UserData":{"PlaybackPositionTicks":9000000000,"Played":false}}],"TotalRecordCount":1}"#,
+        )],
+    )]);
+    let c = Client::new("d");
+    let item = run(c.item(&f.address, "t", "u1", "e1")).unwrap();
+    assert_eq!(item.kind, "Episode");
+    assert_eq!(item.series_id.as_deref(), Some("s1"));
+    assert_eq!((item.season, item.episode), (Some(1), Some(3)));
+    assert_eq!(item.position_ticks, 9_000_000_000);
+    assert!(!item.played);
+    let none = fake(&[("GET /Items", &[(200, r#"{"Items":[]}"#)])]);
+    assert_eq!(
+        run(c.item(&none.address, "t", "u1", "x")),
+        Err(Error::Status(404))
+    );
+}
+
+#[test]
+fn seasons_and_episodes_come_in_order_and_one_season_can_be_asked_for() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        (
+            "GET /Shows/s1/Seasons?userId=u1",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"a","Name":"Season 1","Type":"Season","IndexNumber":1},{"Id":"b","Name":"Season 2","Type":"Season","IndexNumber":2}]}"#,
+            )],
+        ),
+        (
+            "GET /Shows/s1/Episodes?userId=u1&fields=Overview&seasonId=b",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesId":"s1","ParentIndexNumber":2,"IndexNumber":1,"UserData":{"PlaybackPositionTicks":0,"Played":true}}]}"#,
+            )],
+        ),
+        (
+            "GET /Shows/s1/Episodes?userId=u1&fields=Overview",
+            &[(
+                200,
+                r#"{"Items":[{"Id":"x","Name":"X","Type":"Episode"},{"Id":"e1","Name":"Pilot","Type":"Episode"}]}"#,
+            )],
         ),
     ]);
     let c = Client::new("d");
-    assert_eq!(run(c.next_up(&s.address, "TOK", "u 1")).unwrap().len(), 2);
-    let latest = run(c.latest(&s.address, "TOK", "u 1")).unwrap();
-    assert_eq!(latest.len(), 1);
-    assert_eq!(latest[0].name, "Newest");
-    let reqs = s.reqs.lock().unwrap();
-    assert!(reqs.iter().all(|r| r.line.contains("limit=20")));
+    let seasons = run(c.seasons(&f.address, "t", "u1", "s1")).unwrap();
+    assert_eq!(
+        seasons
+            .iter()
+            .map(|s| (s.name.as_str(), s.season))
+            .collect::<Vec<_>>(),
+        [("Season 1", None), ("Season 2", None)],
+        "a season's own number is its IndexNumber, not the parent's"
+    );
+    assert_eq!(seasons[1].episode, Some(2));
+    let eps = run(c.episodes(&f.address, "t", "u1", "s1", Some("b"))).unwrap();
+    assert_eq!(eps.len(), 1);
+    assert_eq!((eps[0].season, eps[0].episode), (Some(2), Some(1)));
+    assert!(eps[0].played);
+    let all = run(c.episodes(&f.address, "t", "u1", "s1", None)).unwrap();
+    assert_eq!(
+        all.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+        ["x", "e1"]
+    );
 }
 
-/// `PERF-2`: the image tag goes with the poster request.
 #[test]
-fn a_poster_request_carries_the_image_tag() {
-    let s = fake(&[("GET /Items/a1/Images/Primary", &[(200, "PNG")])]);
+fn watched_and_unwatched_are_a_post_and_a_delete() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        ("POST /UserPlayedItems/it1?userId=u1", &[(200, "{}")]),
+        ("DELETE /UserPlayedItems/it1?userId=u1", &[(200, "{}")]),
+        ("POST /UserPlayedItems/bad", &[(500, "")]),
+    ]);
     let c = Client::new("d");
-    run(c.poster(&s.address, "TOK", "a1", "9f 3")).unwrap();
-    let reqs = s.reqs.lock().unwrap();
-    assert!(
-        reqs[0].line.contains("maxWidth=400&tag=9f%203"),
-        "{}",
-        reqs[0].line
+    run(c.set_played(&f.address, "tok", "u1", "it1", true)).unwrap();
+    run(c.set_played(&f.address, "tok", "u1", "it1", false)).unwrap();
+    assert_eq!(f.count("POST /UserPlayedItems/it1"), 1);
+    assert_eq!(f.count("DELETE /UserPlayedItems/it1"), 1);
+    assert_eq!(
+        run(c.set_played(&f.address, "tok", "u1", "bad", true)),
+        Err(Error::Status(500))
     );
+}
+
+#[test]
+fn a_search_asks_for_matching_titles_series_and_episodes_with_the_term_escaped() {
+    crate::test_support::warm_up();
+    let f = fake(&[(
+        "GET /Items?userId=u%201&searchTerm=",
+        &[(
+            200,
+            r#"{"Items":[{"Id":"s1","Name":"Severance","Type":"Series","IsFolder":true},{"Id":"e1","Name":"Pilot","Type":"Episode","SeriesName":"Severance"}]}"#,
+        )],
+    )]);
+    let c = Client::new("d");
+    let items = run(c.search(&f.address, "tok", "u 1", "a&b c")).unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[1].series_name, "Severance");
+    let req = f.reqs.lock().unwrap()[0].clone();
+    for part in [
+        "searchTerm=a%26b%20c",
+        "recursive=true",
+        "includeItemTypes=Movie,Series,Episode",
+        "limit=60",
+    ] {
+        assert!(req.line.contains(part), "{part}: {}", req.line);
+    }
+    assert!(req.auth.contains("Token=\"tok\""));
 }

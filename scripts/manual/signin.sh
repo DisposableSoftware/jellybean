@@ -46,7 +46,7 @@ check "the header names the app (ACCT-14)" yes "$(grep -q 'MediaBrowser Client="
 
 # Home (BRW-1): the focus starts on the first card; down twice reaches "Sign out" (ACCT-13).
 sleep 2
-keys -k Down; keys -k Down; keys -k Down; keys -k Down; keys -k Return; sleep 1.5
+keys -k Down; keys -k Down; keys -k Return; sleep 1.5
 check "logout sent (ACCT-13)" yes "$(grep -q 'POST /Sessions/Logout' "$FAKE/log" && echo yes)"
 check "token dropped (ACCT-13)" no "$(grep -q 'token=' "$ACC" && echo yes || echo no)"
 shot "$OUT/6-list-signed-out.png"

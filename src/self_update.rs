@@ -636,6 +636,9 @@ fn scrub_env(cmd: &mut std::process::Command, appdir: Option<&str>, path: Option
     }
 }
 
+/// How often a waiting update looks at whether the player is still open.
+const PLAYING_POLL: Duration = Duration::from_millis(200);
+
 // ---- the state the screens show (UPD-3) --------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -663,6 +666,7 @@ pub struct Updater {
     check_at_start: bool,
     verify_limit: std::cell::Cell<Duration>,
     run_check: std::cell::Cell<bool>,
+    playing: std::cell::Cell<bool>,
 }
 
 impl Updater {
@@ -688,6 +692,7 @@ impl Updater {
             check_at_start,
             verify_limit: std::cell::Cell::new(Duration::from_secs(10)),
             run_check: std::cell::Cell::new(true),
+            playing: std::cell::Cell::new(false),
         })
     }
 
@@ -790,20 +795,73 @@ impl Updater {
         self.set(State::Failed(format!("Could not update Jellybean: {why}")));
     }
 
-    /// Download, check and swap in the newest release. Drop or abort to cancel.
+    /// The player is open or closed (`UPD-10`): while it is, nothing downloads and nothing is
+    /// swapped in.
+    pub fn set_playing(&self, playing: bool) {
+        self.playing.set(playing);
+    }
+
+    async fn while_playing(&self) {
+        while self.playing.get() {
+            glib::timeout_future(PLAYING_POLL).await;
+        }
+    }
+
+    async fn until_playing(&self) {
+        while !self.playing.get() {
+            glib::timeout_future(PLAYING_POLL).await;
+        }
+    }
+
+    /// Download, check and swap in the newest release. Drop or abort to cancel. While
+    /// the player is open it waits, and a download under way when playback starts is
+    /// deleted and begun again after (`UPD-10`).
     pub async fn update(self: &Rc<Self>) {
         let Some(appimage) = self.appimage.clone() else {
             return;
         };
-        self.set(State::Downloading(0, 0));
-        let result = self.run_update(&appimage).await;
-        match result {
-            Ok(version) => self.set(State::Ready(version)),
-            Err(why) => self.fail(why),
+        let before = self.state();
+        loop {
+            self.while_playing().await;
+            self.set(State::Downloading(0, 0));
+            let got = {
+                let mut work = Box::pin(self.fetch_and_check(&appimage));
+                let mut stop = Box::pin(self.until_playing());
+                std::future::poll_fn(|cx| {
+                    if let std::task::Poll::Ready(r) = work.as_mut().poll(cx) {
+                        return std::task::Poll::Ready(Some(r));
+                    }
+                    if stop.as_mut().poll(cx).is_ready() {
+                        return std::task::Poll::Ready(None);
+                    }
+                    std::task::Poll::Pending
+                })
+                .await
+            };
+            match got {
+                None => {
+                    let _ = std::fs::remove_file(with_suffix(&appimage, ".new"));
+                    self.set(before.clone());
+                }
+                Some(Err(why)) => return self.fail(why),
+                Some(Ok((version, checked))) => {
+                    self.while_playing().await;
+                    let record = self.record_path();
+                    let new = with_suffix(&appimage, ".new");
+                    match swap(&appimage, &new, &checked, Some(&record)).await {
+                        Ok(()) => self.set(State::Ready(version)),
+                        Err(why) => self.fail(why),
+                    }
+                    return;
+                }
+            }
         }
     }
 
-    async fn run_update(self: &Rc<Self>, appimage: &Path) -> Result<String, String> {
+    async fn fetch_and_check(
+        self: &Rc<Self>,
+        appimage: &Path,
+    ) -> Result<(String, Checked), String> {
         let release = self
             .fetcher
             .newer_release(&self.current)
@@ -839,9 +897,7 @@ impl Updater {
         self.set(State::Verifying);
         let checked =
             verify_appimage(&new, &hash, self.verify_limit.get(), self.run_check.get()).await?;
-        let record = self.record_path();
-        swap(appimage, &new, &checked, Some(&record)).await?;
-        Ok(release.version)
+        Ok((release.version, checked))
     }
 
     fn record_path(&self) -> PathBuf {

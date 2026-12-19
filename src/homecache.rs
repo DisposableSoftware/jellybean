@@ -89,6 +89,16 @@ mod tests {
             minutes: Some(95),
             poster_tag: tag.map(str::to_owned),
             is_folder: tag.is_none(),
+            kind: "Episode".into(),
+            series_id: Some("s1".into()),
+            series_name: "Series".into(),
+            season: Some(2),
+            episode: Some(5),
+            position_ticks: 1_200_000_000,
+            played: false,
+            backdrop_id: Some("s1".into()),
+            backdrop_tag: Some("bt".into()),
+            rating: "PG".into(),
         }
     }
 

@@ -1,4 +1,5 @@
 use crate::config::Fullscreen;
+use crate::player::{self, Action};
 use crate::screens::{self, Nav};
 use crate::{config, keys, theme};
 use gtk::{gio, glib, prelude::*};
@@ -107,6 +108,9 @@ pub fn add_input_actions(
     actions.push(
         gio::ActionEntry::builder("accept")
             .activate(|w: &gtk::ApplicationWindow, _, _| {
+                if player::dispatch(Action::Accept) {
+                    return;
+                }
                 if let Some(focus) = gtk::prelude::GtkWindowExt::focus(w) {
                     // A text field's focus is its inner GtkText: Return must reach the entry.
                     let entry = focus
@@ -124,25 +128,39 @@ pub fn add_input_actions(
     );
     actions.push(
         gio::ActionEntry::builder("back")
-            .activate(move |_: &gtk::ApplicationWindow, _, _| on_back())
+            .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                if !player::dispatch(Action::Back) {
+                    on_back();
+                }
+            })
             .build(),
     );
     actions.push(
         gio::ActionEntry::builder("options")
-            .activate(move |_: &gtk::ApplicationWindow, _, _| on_options())
+            .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                if !player::dispatch(Action::Options) {
+                    on_options();
+                }
+            })
             .build(),
     );
-    for name in [
-        "menu",
-        "play-pause",
-        "seek-back",
-        "seek-forward",
-        "next",
-        "previous",
+    actions.push(
+        gio::ActionEntry::builder("menu")
+            .activate(|_, _, _| {})
+            .build(),
+    );
+    for (name, action) in [
+        ("play-pause", Action::PlayPause),
+        ("seek-back", Action::SeekBack),
+        ("seek-forward", Action::SeekForward),
+        ("next", Action::Next),
+        ("previous", Action::Previous),
     ] {
         actions.push(
             gio::ActionEntry::builder(name)
-                .activate(|_, _, _| {})
+                .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                    player::dispatch(action);
+                })
                 .build(),
         );
     }

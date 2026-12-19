@@ -10,11 +10,13 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [window.md](window.md) | `WIN` | Windows and what they show |
 | [keybindings.md](keybindings.md) | `KEY` | Default bindings, user overrides |
 | [appearance.md](appearance.md) | `LOOK` | Styling and display scale |
+| [design.md](design.md) | — | The design brief: scales, roles, focus, motion, screens |
 | [configuration.md](configuration.md) | `CONF` | `config.ini` and `keybindings.ini` |
 | [integration.md](integration.md) | `INT` | XDG/freedesktop, desktop entry, Nix, command line, man page |
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
 | [browse.md](browse.md) | `BRW` | Home, libraries, titles (a first, shallow cut) |
 | [performance.md](performance.md) | `PERF` | How speed is measured, the image cache, paging, start-up |
+| [playback.md](playback.md) | `PLAY` | The player: libmpv, audio and subtitles, resume, reporting |
 | [update.md](update.md) | `UPD` | The app updates its own AppImage |
 | [packaging.md](packaging.md) | `PKG` | AppImage, release assets, SteamOS installer, Steam artwork and layout |
 | [roadmap.md](roadmap.md) | — | The order of planned work, which `/implement` follows |

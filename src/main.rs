@@ -12,7 +12,9 @@ mod jellyfin;
 mod keys;
 #[cfg(test)]
 mod layout_tests;
+mod mpv;
 mod perf;
+mod player;
 mod screens;
 mod self_update;
 #[cfg(test)]
@@ -20,6 +22,7 @@ mod spec_tests;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod tracks;
 #[cfg(test)]
 mod ui_tests;
 mod window;
