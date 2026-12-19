@@ -178,12 +178,34 @@ pub fn parse_play_info(address: &str, item_id: &str, v: &Value) -> Result<PlayIn
     Err(Error::NotPlayable)
 }
 
+/// Jellyfin puts the access token into the delivery and transcoding URLs it hands out
+/// (`ApiKey=` or `api_key=`); libmpv sends it in a header (`PLAY-2`), so it must not
+/// stay in a URL that mpv logs.
+pub(super) fn without_token(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_owned();
+    };
+    let kept: Vec<&str> = query
+        .split('&')
+        .filter(|p| {
+            let name = p.split('=').next().unwrap_or_default().to_ascii_lowercase();
+            name != "apikey" && name != "api_key"
+        })
+        .collect();
+    if kept.is_empty() {
+        base.to_owned()
+    } else {
+        format!("{base}?{}", kept.join("&"))
+    }
+}
+
 fn join(address: &str, path: &str) -> String {
-    if path.starts_with("http://") || path.starts_with("https://") {
+    let url = if path.starts_with("http://") || path.starts_with("https://") {
         path.to_owned()
     } else {
         format!("{address}/{}", path.trim_start_matches('/'))
-    }
+    };
+    without_token(&url)
 }
 
 fn parse_stream(address: &str, m: &Value, transcode: bool) -> Option<Stream> {

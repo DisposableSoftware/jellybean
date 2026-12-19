@@ -840,3 +840,32 @@ fn a_transcode_counts_a_delivered_text_subtitle_as_a_file() {
         "a direct play keeps its embedded track"
     );
 }
+
+#[test]
+fn a_real_servers_answer_gives_the_subtitle_file_without_the_token() {
+    // Recorded from Jellyfin 12.4 (scripts/manual/real-jellyfin.sh): the external file is
+    // stream 0, before the video, and its DeliveryUrl carries ApiKey=.
+    let v: Value =
+        serde_json::from_str(include_str!("fixtures/playback-info-direct.json")).unwrap();
+    let info = parse_play_info("http://s", "i", &v).unwrap();
+    assert_eq!(info.method, PlayMethod::DirectPlay);
+    assert!(info.url.contains("static=true") && !info.url.to_lowercase().contains("apikey"));
+    let file = info.streams.iter().find(|s| s.index == 0).unwrap();
+    let url = file.external_url.as_deref().unwrap();
+    assert!(url.ends_with("/Subtitles/0/0/Stream.subrip"), "{url}");
+    assert_eq!(info.default_subtitle, Some(0));
+    assert_eq!(info.default_audio, Some(2));
+    assert_eq!(
+        crate::tracks::mpv_id(&info.streams, StreamKind::Subtitle, 0),
+        Some(2),
+        "the file is added after the embedded track"
+    );
+    assert_eq!(
+        crate::tracks::mpv_id(&info.streams, StreamKind::Subtitle, 4),
+        Some(1)
+    );
+    assert_eq!(
+        without_token("http://s/a.m3u8?x=1&api_key=T&y=2"),
+        "http://s/a.m3u8?x=1&y=2"
+    );
+}
