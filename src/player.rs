@@ -1866,9 +1866,9 @@ mod streaming_tests {
     }
 
     #[test]
-    fn thirty_seconds_without_data_is_a_lost_connection() {
+    fn twenty_seconds_without_data_is_a_lost_connection() {
         assert!(!stalled(None));
-        assert!(!stalled(Some(Duration::from_secs(29))));
+        assert!(!stalled(Some(Duration::from_secs(19))));
         assert!(stalled(Some(STALL_LIMIT)));
     }
 
