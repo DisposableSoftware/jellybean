@@ -510,7 +510,7 @@ pub(crate) fn sign_out(nav: &Rc<Nav>, server: &Server) {
 }
 
 /// The first control a Tab key would reach inside `w`.
-fn first_focusable(w: &gtk::Widget) -> Option<gtk::Widget> {
+pub(crate) fn first_focusable(w: &gtk::Widget) -> Option<gtk::Widget> {
     let mut child = w.first_child();
     while let Some(c) = child {
         if c.is_focusable() && c.is_visible() && c.is_sensitive() && c.is::<gtk::Button>() {

@@ -67,6 +67,7 @@ src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play report
 src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
+scripts/manual/layout.sh  home with focus moved along and back, a long overview (LONG=1)  LOOK-21 LOOK-22
 scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, bitrate cap) and start-up times  STRM
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18

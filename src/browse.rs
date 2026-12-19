@@ -664,13 +664,86 @@ impl Feedback {
 }
 
 fn page(content: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder()
+    let sc = gtk::ScrolledWindow::builder()
         .child(content)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .hexpand(true)
         .vexpand(true)
         .focusable(false)
-        .build()
+        .build();
+    keep_page_focus_in_view(&sc, content.upcast_ref());
+    sc
+}
+
+/// Where a page scrolls to when the focused widget sits at `y` (`h` tall) of its content: with
+/// room around it, and all the way to the top when it is in the first band of focusable things,
+/// so the heading or hero above it comes back (`LOOK-11`).
+pub fn page_scroll_target(
+    value: f64,
+    view: f64,
+    y: f64,
+    h: f64,
+    room: f64,
+    first_y: Option<f64>,
+) -> f64 {
+    if first_y.is_some_and(|f| y <= f + 8.0) {
+        return 0.0;
+    }
+    scroll_target(value, view, y, h, room)
+}
+
+/// A page follows the focus itself: GTK only scrolls until the widget touches the edge, and
+/// never back to the top, so a page that was scrolled down stayed clipped when the focus came
+/// back up.
+fn keep_page_focus_in_view(sc: &gtk::ScrolledWindow, content: &gtk::Widget) {
+    if let Some(vp) = sc.child().and_downcast::<gtk::Viewport>() {
+        vp.set_scroll_to_focus(false);
+    }
+    let id: Rc<RefCell<Option<(gtk::Window, glib::SignalHandlerId)>>> = Rc::default();
+    sc.connect_realize({
+        let (id, content) = (id.clone(), content.downgrade());
+        move |sc| {
+            let Some(win) = sc.root().and_downcast::<gtk::Window>() else {
+                return;
+            };
+            let (scw, content) = (sc.downgrade(), content.clone());
+            let handler = win.connect_focus_widget_notify(move |win| {
+                let (Some(sc), Some(content)) = (scw.upgrade(), content.upgrade()) else {
+                    return;
+                };
+                let Some(focus) = gtk::prelude::GtkWindowExt::focus(win) else {
+                    return;
+                };
+                if !focus.is_ancestor(&sc) {
+                    return;
+                }
+                let Some(b) = focus.compute_bounds(&content) else {
+                    return;
+                };
+                let first_y = screens::first_focusable(&content)
+                    .and_then(|f| f.compute_bounds(&content))
+                    .map(|r| f64::from(r.y()));
+                let adj = sc.vadjustment();
+                let to = page_scroll_target(
+                    adj.value(),
+                    adj.page_size(),
+                    f64::from(b.y()),
+                    f64::from(b.height()),
+                    f64::from(FOCUS_ROOM),
+                    first_y,
+                );
+                if (to - adj.value()).abs() > 0.5 {
+                    adj.set_value(to);
+                }
+            });
+            *id.borrow_mut() = Some((win, handler));
+        }
+    });
+    sc.connect_unrealize(move |_| {
+        if let Some((win, handler)) = id.borrow_mut().take() {
+            win.disconnect(handler);
+        }
+    });
 }
 
 fn body() -> gtk::Box {
@@ -705,11 +778,61 @@ fn row(title: &str, cards: &[gtk::Button]) -> gtk::Box {
         .propagate_natural_height(true)
         .focusable(false)
         .build();
+    keep_focus_in_view(&scroller, &strip, cards);
     let r = gtk::Box::new(gtk::Orientation::Vertical, 0);
     r.append(&heading(title, "row-title"));
     r.append(&scroller);
     r
 }
+
+/// Where a row scrolls to when `x..x+w` takes focus: the card with `room` px to spare on both
+/// sides, or not at all when it already has that (`LOOK-11`). GTK's own scroll-to-focus moves
+/// only until the card touches the edge, which cuts off its outline and glow.
+pub fn scroll_target(value: f64, view: f64, x: f64, w: f64, room: f64) -> f64 {
+    if x - room < value {
+        (x - room).max(0.0)
+    } else if x + w + room > value + view {
+        x + w + room - view
+    } else {
+        value
+    }
+}
+
+/// A row keeps the focused card whole, with room around it, instead of GTK's scroll-to-focus.
+fn keep_focus_in_view(scroller: &gtk::ScrolledWindow, strip: &gtk::Box, cards: &[gtk::Button]) {
+    if let Some(vp) = scroller.child().and_downcast::<gtk::Viewport>() {
+        vp.set_scroll_to_focus(false);
+    }
+    for card in cards {
+        let focus = gtk::EventControllerFocus::new();
+        let (scroller, strip, card2) = (scroller.downgrade(), strip.downgrade(), card.downgrade());
+        focus.connect_enter(move |_| {
+            let (Some(sc), Some(strip), Some(card)) =
+                (scroller.upgrade(), strip.upgrade(), card2.upgrade())
+            else {
+                return;
+            };
+            let Some(b) = card.compute_bounds(&strip) else {
+                return;
+            };
+            let adj = sc.hadjustment();
+            let to = scroll_target(
+                adj.value(),
+                adj.page_size(),
+                f64::from(b.x()),
+                f64::from(b.width()),
+                f64::from(FOCUS_ROOM),
+            );
+            if (to - adj.value()).abs() > 0.5 {
+                adj.set_value(to);
+            }
+        });
+        card.add_controller(focus);
+    }
+}
+
+/// Room kept around a focused card in a row, in px: the outline and the glow (`LOOK-11`).
+const FOCUS_ROOM: i32 = 24;
 
 /// Focus, with the outline, once the screen is on show.
 fn focus_later(w: &impl IsA<gtk::Widget>) {
@@ -727,6 +850,21 @@ fn failed(nav: &Rc<Nav>, server: &Server, e: &Error, fb: &Feedback) {
     }
     fb.error(&e.describe(&server.name));
 }
+
+/// An overview as one run of text, at most `OVERVIEW_CHARS` long (`LOOK-13`). A label's line limit
+/// counts wrapped lines, not paragraph breaks, so an overview with blank lines in it filled the screen.
+pub fn tidy_overview(text: &str) -> String {
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= OVERVIEW_CHARS {
+        return flat;
+    }
+    let cut: String = flat.chars().take(OVERVIEW_CHARS).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// The most an overview shows before it is cut: more than the hero's two lines or the title
+/// page's five can hold.
+pub const OVERVIEW_CHARS: usize = 600;
 
 /// The line under a title in the hero and on a title page (`LOOK-13`).
 pub fn hero_meta(item: &Item) -> String {
@@ -856,7 +994,7 @@ impl Hero {
         };
         set(&self.title, &item.name);
         set(&self.meta, &hero_meta(item));
-        set(&self.overview, &item.overview);
+        set(&self.overview, &tidy_overview(&item.overview));
         let want = item.backdrop_id.clone();
         if *self.current.borrow() == want {
             return;
@@ -2030,7 +2168,7 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Ite
     info.append(&chips_row);
     info.append(
         &gtk::Label::builder()
-            .label(&item.overview)
+            .label(tidy_overview(&item.overview))
             .wrap(true)
             .lines(5)
             .ellipsize(gtk::pango::EllipsizeMode::End)
@@ -2290,5 +2428,66 @@ mod tests {
         );
         movie.poster_tag = None;
         assert_eq!(landscape_art(&movie), None);
+    }
+}
+
+#[cfg(test)]
+mod row_scroll_tests {
+    use super::*;
+
+    #[test]
+    fn an_overview_is_one_run_of_text_of_bounded_length() {
+        assert_eq!(
+            tidy_overview("One.\n\nTwo.\r\n  Three."),
+            "One. Two. Three."
+        );
+        assert_eq!(tidy_overview("  "), "");
+        let long = "word ".repeat(1000);
+        let t = tidy_overview(&long);
+        assert!(
+            t.chars().count() <= OVERVIEW_CHARS + 1 && t.ends_with('…'),
+            "{}",
+            t.len()
+        );
+        assert!(!t.contains("  ") && !t.contains('\n'));
+    }
+
+    #[test]
+    fn a_page_comes_back_to_the_top_when_the_focus_is_in_its_first_band() {
+        // Scrolled down 300 px, the focus returns to the first row (y 260): all the way up.
+        assert_eq!(
+            page_scroll_target(300.0, 700.0, 260.0, 160.0, 24.0, Some(258.0)),
+            0.0
+        );
+        // A later row only scrolls as far as it needs, with room.
+        assert_eq!(
+            page_scroll_target(0.0, 700.0, 800.0, 160.0, 24.0, Some(258.0)),
+            284.0
+        );
+        assert_eq!(
+            page_scroll_target(300.0, 700.0, 500.0, 160.0, 24.0, Some(258.0)),
+            300.0
+        );
+        // With nothing focusable to compare to, it is the plain rule.
+        assert_eq!(
+            page_scroll_target(300.0, 700.0, 100.0, 50.0, 24.0, None),
+            76.0
+        );
+    }
+
+    #[test]
+    fn a_row_scrolls_just_enough_to_keep_room_around_the_focused_card() {
+        // A 1000 px view at 0, cards 300 wide: the third (x 600..900) fits with room 24.
+        assert_eq!(scroll_target(0.0, 1000.0, 600.0, 300.0, 24.0), 0.0);
+        // The fourth (900..1200) does not: it ends 24 px inside the view.
+        assert_eq!(scroll_target(0.0, 1000.0, 900.0, 300.0, 24.0), 224.0);
+        // Going back to the first from there puts 24 px before it, never below zero.
+        assert_eq!(scroll_target(224.0, 1000.0, 0.0, 300.0, 24.0), 0.0);
+        assert_eq!(
+            scroll_target(300.0, 1000.0, 400.0, 300.0, 24.0),
+            300.0,
+            "already in room"
+        );
+        assert_eq!(scroll_target(500.0, 1000.0, 400.0, 300.0, 24.0), 376.0);
     }
 }

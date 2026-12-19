@@ -90,7 +90,7 @@ window.jellybean .scrim-title {{
 }}
 window.jellybean .page-body {{ padding: {p40}px {pad}px; }}
 window.jellybean .page-body > label.title-2 {{ margin-left: {room}px; }}
-window.jellybean .page-x {{ padding: 0 0 0 {pad}px; }}
+window.jellybean .page-x {{ padding: 0 {pad}px; }}
 window.jellybean .hero-text {{ min-height: {hh}px; padding: {p40}px {hm}px {br}px {hm}px; }}
 window.jellybean .title-info {{ padding: {pad}px {hm}px; }}
 window.jellybean label.hero-title {{ font-size: {t4}px; font-weight: 800; }}
