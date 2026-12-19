@@ -5,13 +5,25 @@ use crate::jellyfin::{Error, Item, LIBRARY_LIMIT};
 use crate::player;
 use crate::screens::{self, Nav};
 use gtk::{gdk, gio, glib, prelude::*};
-use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;
 
 /// Posters load at most this many at a time (`BRW-3`).
 pub const POSTER_WORKERS: usize = 4;
+
+/// Backdrops on landscape cards are fetched this wide (`LOOK-14`).
+const CARD_BACKDROP_WIDTH: u32 = 640;
+
+/// Backdrops behind a screen are fetched this wide (`LOOK-13`).
+const HERO_BACKDROP_WIDTH: u32 = 1280;
+
+/// A backdrop is fetched once the focus has rested this long (`LOOK-13`).
+const HERO_DELAY: Duration = Duration::from_millis(150);
+
+/// Decoded backdrops kept per screen.
+const BACKDROP_CACHE: usize = 24;
 
 const HINTS: [(&str, &str); 2] = [("Select", "accept"), ("Back", "back")];
 
@@ -66,18 +78,42 @@ pub fn meta_line(item: &Item) -> String {
     parts.join("  ·  ")
 }
 
-/// A poster to fetch: the item id, the picture to fill and the letter to hide.
+/// Which picture of an item to fetch for a card (`BRW-3`, `LOOK-14`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Art {
+    Poster,
+    Backdrop,
+}
+
+/// The picture on a landscape card: an episode's own still, else the item's backdrop, else
+/// its poster, cropped (`LOOK-14`).
+pub fn landscape_art(item: &Item) -> Option<(String, Art)> {
+    if item.kind != "Episode"
+        && let Some(id) = &item.backdrop_id
+    {
+        return Some((id.clone(), Art::Backdrop));
+    }
+    item.has_poster.then(|| (item.id.clone(), Art::Poster))
+}
+
+/// A picture to fetch: the item id, which one, the picture to fill and the letter to hide.
 type PosterJob = (
     String,
+    Art,
     glib::WeakRef<gtk::Picture>,
     glib::WeakRef<gtk::Label>,
 );
+
+/// Called when a card takes the focus (`LOOK-13`).
+type FocusHook = Rc<dyn Fn(&Item)>;
 
 /// What a screen needs to build cards and fetch their posters.
 struct Ctx {
     nav: Rc<Nav>,
     server: Server,
     queue: RefCell<VecDeque<PosterJob>>,
+    on_focus: RefCell<Option<FocusHook>>,
+    backdrops: RefCell<HashMap<String, gdk::Texture>>,
 }
 
 impl Ctx {
@@ -87,13 +123,15 @@ impl Ctx {
             nav: nav.clone(),
             server: server.clone(),
             queue: RefCell::default(),
+            on_focus: RefCell::default(),
+            backdrops: RefCell::default(),
         });
         for _ in 0..POSTER_WORKERS {
             let c = ctx.clone();
             nav.spawn_on_top(async move {
                 loop {
                     let job = c.queue.borrow_mut().pop_front();
-                    let Some((id, picture, letter)) = job else {
+                    let Some((id, art, picture, letter)) = job else {
                         glib::timeout_future(Duration::from_millis(60)).await;
                         continue;
                     };
@@ -103,12 +141,14 @@ impl Ctx {
                     let Some(session) = &c.server.session else {
                         continue;
                     };
-                    let got = c
-                        .nav
-                        .shared
-                        .client
-                        .poster(&c.server.address, &session.token, &id)
-                        .await;
+                    let (addr, token) = (&c.server.address, &session.token);
+                    let client = &c.nav.shared.client;
+                    let got = match art {
+                        Art::Poster => client.poster(addr, token, &id).await,
+                        Art::Backdrop => {
+                            client.backdrop(addr, token, &id, CARD_BACKDROP_WIDTH).await
+                        }
+                    };
                     if let (Ok(bytes), Some(picture)) = (got, picture.upgrade())
                         && let Ok(texture) = gdk::Texture::from_bytes(&bytes)
                     {
@@ -135,11 +175,26 @@ impl Ctx {
         sub: Option<&str>,
         open: impl Fn() + 'static,
     ) -> gtk::Button {
+        self.build_card(item, sub, false, open)
+    }
+
+    /// A 16:9 card with a progress bar over the picture (`LOOK-14`).
+    fn landscape_card(self: &Rc<Self>, item: &Item, open: impl Fn() + 'static) -> gtk::Button {
+        self.build_card(item, None, true, open)
+    }
+
+    fn build_card(
+        self: &Rc<Self>,
+        item: &Item,
+        sub: Option<&str>,
+        landscape: bool,
+        open: impl Fn() + 'static,
+    ) -> gtk::Button {
         let (title, year, letter) = card_text(item);
         let year = sub.map_or(year, str::to_owned);
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
-            .css_classes(["poster"])
+            .css_classes([if landscape { "thumb" } else { "poster" }])
             .build();
         let initial = gtk::Label::builder()
             .label(letter)
@@ -157,22 +212,25 @@ impl Ctx {
                     .build(),
             );
         }
-        let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
         col.append(&overlay);
         if let Some(f) = watched_fraction(item) {
-            col.append(
-                &gtk::ProgressBar::builder()
-                    .fraction(f)
-                    .css_classes(["card-progress"])
-                    .build(),
-            );
+            let bar = gtk::ProgressBar::builder().fraction(f).build();
+            if landscape {
+                bar.add_css_class("thumb-progress");
+                bar.set_valign(gtk::Align::End);
+                overlay.add_overlay(&bar);
+            } else {
+                bar.add_css_class("card-progress");
+                col.append(&bar);
+            }
         }
         col.append(
             &gtk::Label::builder()
                 .label(title)
                 .halign(gtk::Align::Start)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(14)
+                .max_width_chars(if landscape { 24 } else { 14 })
                 .css_classes(["card-title"])
                 .build(),
         );
@@ -188,12 +246,21 @@ impl Ctx {
             .css_classes(["card"])
             .build();
         button.connect_clicked(move |_| open());
-        if item.has_poster {
-            self.queue.borrow_mut().push_back((
-                item.id.clone(),
-                picture.downgrade(),
-                initial.downgrade(),
-            ));
+        if let Some(hook) = self.on_focus.borrow().clone() {
+            let focus = gtk::EventControllerFocus::new();
+            let item = item.clone();
+            focus.connect_enter(move |_| hook(&item));
+            button.add_controller(focus);
+        }
+        let art = if landscape {
+            landscape_art(item)
+        } else {
+            item.has_poster.then(|| (item.id.clone(), Art::Poster))
+        };
+        if let Some((id, art)) = art {
+            self.queue
+                .borrow_mut()
+                .push_back((id, art, picture.downgrade(), initial.downgrade()));
         }
         button
     }
@@ -205,6 +272,196 @@ fn status_label() -> gtk::Label {
         .halign(gtk::Align::Start)
         .css_classes(["dim-label"])
         .build()
+}
+
+/// What a loading, empty or failed screen shows (`LOOK-17`, `LOOK-18`): skeleton cards while
+/// the list loads, a panel when it is empty or the request failed. Holds weak references, so
+/// closures can keep it without keeping the screen alive.
+#[derive(Clone)]
+struct Feedback {
+    skeleton: glib::WeakRef<gtk::Box>,
+    panel: glib::WeakRef<gtk::Box>,
+    glyph: glib::WeakRef<gtk::Label>,
+    title: glib::WeakRef<gtk::Label>,
+    detail: glib::WeakRef<gtk::Label>,
+    retry: glib::WeakRef<gtk::Button>,
+}
+
+/// What the skeleton imitates.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Poster,
+    Landscape,
+    Rows,
+}
+
+fn skeleton_card(landscape: bool) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    b.append(
+        &gtk::Box::builder()
+            .css_classes([
+                "skeleton",
+                if landscape {
+                    "skeleton-thumb"
+                } else {
+                    "skeleton-poster"
+                },
+            ])
+            .build(),
+    );
+    for _ in 0..2 {
+        b.append(
+            &gtk::Box::builder()
+                .halign(gtk::Align::Start)
+                .css_classes(["skeleton-line"])
+                .build(),
+        );
+    }
+    b
+}
+
+fn skeleton_strip(landscape: bool, n: usize) -> gtk::ScrolledWindow {
+    let strip = gtk::Box::builder()
+        .spacing(24)
+        .css_classes(["focus-room"])
+        .build();
+    for _ in 0..n {
+        strip.append(&skeleton_card(landscape));
+    }
+    // A scrolled window never asks for more width than the window has.
+    gtk::ScrolledWindow::builder()
+        .child(&strip)
+        .hscrollbar_policy(gtk::PolicyType::External)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .focusable(false)
+        .build()
+}
+
+impl Feedback {
+    /// The widget to put on the screen, and the handle to drive it.
+    fn new(shape: Shape) -> (gtk::Box, Self) {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let skeleton = gtk::Box::new(gtk::Orientation::Vertical, 24);
+        match shape {
+            Shape::Poster => skeleton.append(&skeleton_strip(false, 8)),
+            Shape::Landscape => skeleton.append(&skeleton_strip(true, 5)),
+            Shape::Rows => {
+                skeleton.append(&skeleton_strip(true, 5));
+                skeleton.append(&skeleton_strip(false, 8));
+            }
+        }
+        skeleton.set_can_target(false);
+        let glyph = gtk::Label::builder()
+            .css_classes(["state-glyph"])
+            .halign(gtk::Align::Center)
+            .build();
+        let title = gtk::Label::builder()
+            .css_classes(["state-title"])
+            .wrap(true)
+            .justify(gtk::Justification::Center)
+            .build();
+        let detail = gtk::Label::builder()
+            .css_classes(["state-detail"])
+            .wrap(true)
+            .max_width_chars(50)
+            .justify(gtk::Justification::Center)
+            .build();
+        let retry = gtk::Button::builder()
+            .label("Try again")
+            .halign(gtk::Align::Center)
+            .margin_top(12)
+            .build();
+        let panel = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(16)
+            .halign(gtk::Align::Center)
+            .margin_top(24)
+            .css_classes(["state-panel"])
+            .visible(false)
+            .build();
+        for w in [
+            glyph.upcast_ref::<gtk::Widget>(),
+            title.upcast_ref(),
+            detail.upcast_ref(),
+            retry.upcast_ref(),
+        ] {
+            panel.append(w);
+        }
+        root.append(&skeleton);
+        root.append(&panel);
+        let fb = Self {
+            skeleton: skeleton.downgrade(),
+            panel: panel.downgrade(),
+            glyph: glyph.downgrade(),
+            title: title.downgrade(),
+            detail: detail.downgrade(),
+            retry: retry.downgrade(),
+        };
+        (root, fb)
+    }
+
+    fn retry_button(&self) -> Option<gtk::Button> {
+        self.retry.upgrade()
+    }
+
+    fn show(&self, skeleton: bool, panel: bool) {
+        if let Some(s) = self.skeleton.upgrade() {
+            s.set_visible(skeleton);
+        }
+        if let Some(p) = self.panel.upgrade() {
+            p.set_visible(panel);
+        }
+    }
+
+    fn loading(&self) {
+        self.show(true, false);
+    }
+
+    fn done(&self) {
+        self.show(false, false);
+    }
+
+    fn say(&self, glyph: &str, error: bool, title: &str, detail: &str, retry: bool) {
+        self.show(false, true);
+        if let Some(g) = self.glyph.upgrade() {
+            g.set_label(glyph);
+            if error {
+                g.add_css_class("error");
+            } else {
+                g.remove_css_class("error");
+            }
+        }
+        if let Some(t) = self.title.upgrade() {
+            t.set_label(title);
+        }
+        if let Some(d) = self.detail.upgrade() {
+            d.set_label(detail);
+            d.set_visible(!detail.is_empty());
+        }
+        if let Some(r) = self.retry.upgrade() {
+            r.set_visible(retry);
+            if retry {
+                focus_later(&r);
+            }
+        }
+    }
+
+    /// `LOOK-18`: nothing to show.
+    fn empty(&self, title: &str, detail: &str) {
+        self.say("0", false, title, detail, false);
+    }
+
+    /// `LOOK-18`, `BRW-5`: the request failed.
+    fn error(&self, title: &str) {
+        self.say(
+            "!",
+            true,
+            title,
+            "Check that the server is running, then try again.",
+            true,
+        );
+    }
 }
 
 fn page(content: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
@@ -221,10 +478,7 @@ fn body() -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(28)
-        .margin_top(40)
-        .margin_bottom(40)
-        .margin_start(56)
-        .margin_end(56)
+        .css_classes(["page-body"])
         .build()
 }
 
@@ -252,7 +506,7 @@ fn row(title: &str, cards: &[gtk::Button]) -> gtk::Box {
         .propagate_natural_height(true)
         .focusable(false)
         .build();
-    let r = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    let r = gtk::Box::new(gtk::Orientation::Vertical, 0);
     r.append(&heading(title, "row-title"));
     r.append(&scroller);
     r
@@ -267,53 +521,274 @@ fn focus_later(w: &impl IsA<gtk::Widget>) {
 }
 
 /// `BRW-5`: a failed request says so and offers to try again; a 401 asks to sign in.
-fn failed(nav: &Rc<Nav>, server: &Server, e: &Error, status: &gtk::Label, retry: &gtk::Button) {
+fn failed(nav: &Rc<Nav>, server: &Server, e: &Error, fb: &Feedback) {
     if *e == Error::Unauthorized {
         screens::session_ended(nav, server);
         return;
     }
-    status.set_label(&e.describe(&server.name));
-    status.set_visible(true);
-    retry.set_visible(true);
-    retry.grab_focus();
+    fb.error(&e.describe(&server.name));
+}
+
+/// The line under a title in the hero and on a title page (`LOOK-13`).
+pub fn hero_meta(item: &Item) -> String {
+    if item.kind == "Episode" {
+        let mut parts = Vec::new();
+        if !item.series_name.is_empty() {
+            parts.push(item.series_name.clone());
+        }
+        match (item.season, item.episode) {
+            (Some(s), Some(e)) => parts.push(format!("S{s} E{e}")),
+            (None, Some(e)) => parts.push(format!("E{e}")),
+            _ => {}
+        }
+        let line = meta_line(item);
+        if !line.is_empty() {
+            parts.push(line);
+        }
+        return parts.join("  ·  ");
+    }
+    if item.kind == "Series" {
+        let line = meta_line(item);
+        return if line.is_empty() {
+            "Series".to_owned()
+        } else {
+            format!("Series  ·  {line}")
+        };
+    }
+    if item.is_folder && item.kind != "Movie" {
+        return "Library".to_owned();
+    }
+    let mut line = meta_line(item);
+    if !item.rating.is_empty() {
+        line = if line.is_empty() {
+            item.rating.clone()
+        } else {
+            format!("{line}  ·  {}", item.rating)
+        };
+    }
+    line
+}
+
+/// The chips on a title page: year, run time, rating, watched (`LOOK-15`), each with its class.
+pub fn chips(item: &Item) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    if let Some(y) = item.year {
+        out.push((y.to_string(), "chip"));
+    }
+    if let Some(m) = item.minutes.filter(|m| *m > 0) {
+        let t = if m >= 60 {
+            format!("{} h {} min", m / 60, m % 60)
+        } else {
+            format!("{m} min")
+        };
+        out.push((t, "chip"));
+    }
+    if !item.rating.is_empty() {
+        out.push((item.rating.clone(), "chip-rating"));
+    }
+    if item.played {
+        out.push(("Watched".to_owned(), "chip-watched"));
+    }
+    out
+}
+
+/// The wide picture for `id`, from the screen's cache or the server (`LOOK-13`).
+async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str) -> Option<gdk::Texture> {
+    if let Some(t) = ctx.backdrops.borrow().get(id) {
+        return Some(t.clone());
+    }
+    let session = ctx.server.session.as_ref()?;
+    let bytes = ctx
+        .nav
+        .shared
+        .client
+        .backdrop(&ctx.server.address, &session.token, id, HERO_BACKDROP_WIDTH)
+        .await
+        .ok()?;
+    let texture = gdk::Texture::from_bytes(&bytes).ok()?;
+    let mut cache = ctx.backdrops.borrow_mut();
+    if cache.len() >= BACKDROP_CACHE {
+        cache.clear();
+    }
+    cache.insert(id.to_owned(), texture.clone());
+    Some(texture)
+}
+
+/// The art behind the home screen and its words, which follow the focus (`LOOK-13`). The
+/// words change at once; the picture follows once the focus has rested for `HERO_DELAY`.
+struct Hero {
+    ctx: std::rc::Weak<Ctx>,
+    picture: glib::WeakRef<gtk::Picture>,
+    title: glib::WeakRef<gtk::Label>,
+    meta: glib::WeakRef<gtk::Label>,
+    overview: glib::WeakRef<gtk::Label>,
+    ticket: Cell<u32>,
+    current: RefCell<Option<String>>,
+}
+
+impl Hero {
+    fn show(self: &Rc<Self>, item: &Item) {
+        let set = |l: &glib::WeakRef<gtk::Label>, text: &str| {
+            if let Some(l) = l.upgrade() {
+                l.set_label(text);
+            }
+        };
+        set(&self.title, &item.name);
+        set(&self.meta, &hero_meta(item));
+        set(&self.overview, &item.overview);
+        let want = item.backdrop_id.clone();
+        if *self.current.borrow() == want {
+            return;
+        }
+        *self.current.borrow_mut() = want.clone();
+        let Some(picture) = self.picture.upgrade() else {
+            return;
+        };
+        picture.remove_css_class("shown");
+        let ticket = self.ticket.get() + 1;
+        self.ticket.set(ticket);
+        let Some(id) = want else { return };
+        let (hero, ctx) = (self.clone(), self.ctx.upgrade());
+        glib::timeout_add_local_once(HERO_DELAY, move || {
+            let Some(ctx) = ctx else { return };
+            if hero.ticket.get() != ticket {
+                return;
+            }
+            let h = hero.clone();
+            ctx.nav.clone().spawn_on_top(async move {
+                let texture = fetch_backdrop(&ctx, &id).await;
+                if h.ticket.get() != ticket {
+                    return;
+                }
+                if let (Some(t), Some(p)) = (texture, h.picture.upgrade()) {
+                    p.set_paintable(Some(&t));
+                    p.add_css_class("shown");
+                }
+            });
+        });
+    }
 }
 
 // ---- home (BRW-1) ------------------------------------------------------------------
 
+/// The hero's three labels, with the art under them (`LOOK-13`).
+struct HeroWidgets {
+    art: gtk::Picture,
+    text: gtk::Box,
+    title: gtk::Label,
+    meta: gtk::Label,
+    overview: gtk::Label,
+}
+
+fn hero_widgets() -> HeroWidgets {
+    let art = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Cover)
+        .css_classes(["hero-art"])
+        .can_target(false)
+        .build();
+    let title = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["hero-title"])
+        .build();
+    let meta = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .css_classes(["hero-meta"])
+        .build();
+    let overview = gtk::Label::builder()
+        .halign(gtk::Align::Start)
+        .xalign(0.0)
+        .wrap(true)
+        .lines(2)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(80)
+        .css_classes(["hero-overview"])
+        .build();
+    let text = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .valign(gtk::Align::Start)
+        .css_classes(["hero-text"])
+        .build();
+    text.append(&title);
+    text.append(&meta);
+    text.append(&overview);
+    HeroWidgets {
+        art,
+        text,
+        title,
+        meta,
+        overview,
+    }
+}
+
+/// `art`, a `scrim` over it, and `content` on top (`LOOK-13`, `LOOK-15`).
+fn over_art(art: &gtk::Picture, scrim: &str, content: &impl IsA<gtk::Widget>) -> gtk::Overlay {
+    let overlay = gtk::Overlay::builder().child(art).build();
+    overlay.add_overlay(
+        &gtk::Box::builder()
+            .css_classes([scrim])
+            .can_target(false)
+            .build(),
+    );
+    overlay.add_overlay(content);
+    overlay
+}
+
 pub fn home(nav: &Rc<Nav>, server: &Server) {
-    let content = body();
     let user = server
         .session
         .as_ref()
         .map(|s| s.user_name.clone())
         .unwrap_or_default();
-    content.append(&heading(&server.name, "title-2"));
-    content.append(
-        &gtk::Label::builder()
-            .label(format!("Signed in as {user}"))
-            .halign(gtk::Align::Start)
-            .css_classes(["dim-label"])
-            .build(),
-    );
-    let status = status_label();
-    status.set_label("Loading…");
-    let retry = gtk::Button::builder()
-        .label("Try again")
-        .halign(gtk::Align::Start)
-        .visible(false)
+    let (feedback, fb) = Feedback::new(Shape::Rows);
+    let rows = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    let bottom = gtk::Box::builder()
+        .spacing(20)
+        .margin_top(16)
+        .css_classes(["focus-room"])
         .build();
-    let rows = gtk::Box::new(gtk::Orientation::Vertical, 36);
-    content.append(&status);
-    content.append(&retry);
-    content.append(&rows);
-    let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 20);
     let out = gtk::Button::with_label("Sign out");
     let servers = gtk::Button::with_label("Servers");
     bottom.append(&out);
     bottom.append(&servers);
-    content.append(&bottom);
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    bottom.append(
+        &gtk::Label::builder()
+            .label(format!("{}  ·  {user}", server.name))
+            .valign(gtk::Align::Center)
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    column.add_css_class("page-x");
+    column.append(&feedback);
+    column.append(&rows);
+    column.append(&bottom);
+    let hw = hero_widgets();
+    let main = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    main.append(&hw.text);
+    main.append(&page(&column));
+    nav.push(
+        &over_art(&hw.art, "scrim", &main),
+        HINTS.to_vec(),
+        Vec::new(),
+        None,
+    );
     let ctx = Ctx::new(nav, server);
+    let hero = Rc::new(Hero {
+        ctx: Rc::downgrade(&ctx),
+        picture: hw.art.downgrade(),
+        title: hw.title.downgrade(),
+        meta: hw.meta.downgrade(),
+        overview: hw.overview.downgrade(),
+        ticket: Cell::new(0),
+        current: RefCell::new(None),
+    });
+    *ctx.on_focus.borrow_mut() = Some(Rc::new(move |it| hero.show(it)));
 
     out.connect_clicked(glib::clone!(
         #[strong]
@@ -331,24 +806,18 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
     let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
         #[strong]
         ctx,
-        #[weak]
-        status,
-        #[weak]
-        retry,
+        #[strong]
+        fb,
         #[weak]
         rows,
         move || {
-            status.set_label("Loading…");
-            status.set_visible(true);
-            retry.set_visible(false);
+            fb.loading();
             let ctx2 = ctx.clone();
             ctx.nav.spawn_on_top(glib::clone!(
                 #[strong]
                 ctx2,
-                #[weak]
-                status,
-                #[weak]
-                retry,
+                #[strong]
+                fb,
                 #[weak]
                 rows,
                 async move {
@@ -372,16 +841,16 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
                     }
                     .await;
                     match result {
-                        Err(e) => failed(&c.nav, &c.server, &e, &status, &retry),
+                        Err(e) => failed(&c.nav, &c.server, &e, &fb),
                         Ok((resume, views)) => {
-                            status.set_visible(false);
+                            fb.done();
                             while let Some(child) = rows.first_child() {
                                 rows.remove(&child);
                             }
                             let mut first = None;
                             if !resume.is_empty() {
                                 let cards: Vec<_> =
-                                    resume.iter().map(|it| open_item_card(c, it)).collect();
+                                    resume.iter().map(|it| resume_card(c, it)).collect();
                                 first = first.or(cards.first().cloned());
                                 rows.append(&row("Continue Watching", &cards));
                             }
@@ -398,16 +867,24 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
             ));
         }
     ));
-    retry.connect_clicked({
-        let load = load.clone();
-        move |_| load()
-    });
+    if let Some(retry) = fb.retry_button() {
+        retry.connect_clicked({
+            let load = load.clone();
+            move |_| load()
+        });
+    }
     load();
 }
 
 fn open_item_card(c: &Rc<Ctx>, item: &Item) -> gtk::Button {
     let (ctx, it) = (c.clone(), item.clone());
     c.card(item, move || open_item(&ctx, &it))
+}
+
+/// A Continue Watching card: landscape, with the progress bar (`LOOK-14`).
+fn resume_card(c: &Rc<Ctx>, item: &Item) -> gtk::Button {
+    let (ctx, it) = (c.clone(), item.clone());
+    c.landscape_card(item, move || open_item(&ctx, &it))
 }
 
 /// A series opens its seasons (`BRW-8`); anything else its page (`BRW-4`).
@@ -425,6 +902,7 @@ fn search_card(c: &Rc<Ctx>) -> gtk::Button {
     let item = Item {
         id: "search".into(),
         name: "Search".into(),
+        overview: "Find a title, a series or an episode.".into(),
         is_folder: true,
         ..Item::default()
     };
@@ -438,17 +916,8 @@ fn library_card(c: &Rc<Ctx>, lib: &Item) -> gtk::Button {
 
 // ---- a library (BRW-2) -------------------------------------------------------------
 
-pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
-    let content = body();
-    content.append(&heading(&lib.name, "title-2"));
-    let status = status_label();
-    status.set_label("Loading…");
-    let retry = gtk::Button::builder()
-        .label("Try again")
-        .halign(gtk::Align::Start)
-        .visible(false)
-        .build();
-    let grid = gtk::FlowBox::builder()
+fn card_grid() -> gtk::FlowBox {
+    gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .homogeneous(true)
         .min_children_per_line(1)
@@ -456,9 +925,16 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         .row_spacing(28)
         .column_spacing(24)
         .valign(gtk::Align::Start)
-        .build();
-    content.append(&status);
-    content.append(&retry);
+        .css_classes(["focus-room"])
+        .build()
+}
+
+pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
+    let content = body();
+    content.append(&heading(&lib.name, "title-2"));
+    let (feedback, fb) = Feedback::new(Shape::Poster);
+    let grid = card_grid();
+    content.append(&feedback);
     content.append(&grid);
     nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
     let ctx = Ctx::new(nav, server);
@@ -467,27 +943,21 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         ctx,
         #[strong]
         lib,
-        #[weak]
-        status,
-        #[weak]
-        retry,
+        #[strong]
+        fb,
         #[weak]
         grid,
         #[weak]
         content,
         move || {
-            status.set_label("Loading…");
-            status.set_visible(true);
-            retry.set_visible(false);
+            fb.loading();
             ctx.nav.clone().spawn_on_top(glib::clone!(
                 #[strong]
                 ctx,
                 #[strong]
                 lib,
-                #[weak]
-                status,
-                #[weak]
-                retry,
+                #[strong]
+                fb,
                 #[weak]
                 grid,
                 #[weak]
@@ -508,9 +978,9 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                         )
                         .await;
                     match r {
-                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &status, &retry),
+                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &fb),
                         Ok((items, more)) => {
-                            status.set_visible(false);
+                            fb.done();
                             while let Some(child) = grid.first_child() {
                                 grid.remove(&child);
                             }
@@ -521,8 +991,10 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                                 }
                             }
                             if items.is_empty() {
-                                status.set_label("Nothing here yet");
-                                status.set_visible(true);
+                                fb.empty(
+                                    "Nothing here yet",
+                                    "Add media to this library on the server.",
+                                );
                             }
                             if more {
                                 content.append(&status_text(&format!(
@@ -538,10 +1010,12 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
             ));
         }
     ));
-    retry.connect_clicked({
-        let load = load.clone();
-        move |_| load()
-    });
+    if let Some(retry) = fb.retry_button() {
+        retry.connect_clicked({
+            let load = load.clone();
+            move |_| load()
+        });
+    }
     load();
 }
 
@@ -565,16 +1039,13 @@ fn list_screen(
 ) {
     let content = body();
     content.append(&heading(title, "title-2"));
-    let status = status_label();
-    status.set_label("Loading…");
-    let retry = gtk::Button::builder()
-        .label("Try again")
-        .halign(gtk::Align::Start)
-        .visible(false)
-        .build();
+    let (feedback, fb) = Feedback::new(if row_title.is_some() {
+        Shape::Poster
+    } else {
+        Shape::Landscape
+    });
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.append(&status);
-    content.append(&retry);
+    content.append(&feedback);
     content.append(&shown);
     nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
     let ctx = Ctx::new(nav, server);
@@ -582,28 +1053,22 @@ fn list_screen(
     let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
         #[strong]
         ctx,
-        #[weak]
-        status,
-        #[weak]
-        retry,
+        #[strong]
+        fb,
         #[weak]
         shown,
         move || {
-            status.set_label("Loading…");
-            status.set_visible(true);
-            retry.set_visible(false);
+            fb.loading();
             let (ctx, fetch, open, row_title) =
                 (ctx.clone(), fetch.clone(), open.clone(), row_title.clone());
             ctx.nav.clone().spawn_on_top(glib::clone!(
-                #[weak]
-                status,
-                #[weak]
-                retry,
+                #[strong]
+                fb,
                 #[weak]
                 shown,
                 async move {
                     match fetch(ctx.clone()).await {
-                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &status, &retry),
+                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &fb),
                         Ok(items) if lone && items.len() == 1 => {
                             let (ctx, open, only) = (ctx.clone(), open.clone(), items[0].clone());
                             glib::idle_add_local_once(move || {
@@ -612,34 +1077,29 @@ fn list_screen(
                             });
                         }
                         Ok(items) => {
-                            status.set_visible(false);
+                            fb.done();
                             while let Some(child) = shown.first_child() {
                                 shown.remove(&child);
                             }
                             if items.is_empty() {
-                                status.set_label("Nothing here yet");
-                                status.set_visible(true);
+                                fb.empty("Nothing here yet", "The server has nothing to list.");
                                 return;
                             }
                             let cards: Vec<gtk::Button> = items
                                 .iter()
                                 .map(|it| {
                                     let (c, o, it2) = (ctx.clone(), open.clone(), it.clone());
-                                    ctx.card(it, move || o(&c, &it2))
+                                    if it.kind == "Episode" {
+                                        ctx.landscape_card(it, move || o(&c, &it2))
+                                    } else {
+                                        ctx.card(it, move || o(&c, &it2))
+                                    }
                                 })
                                 .collect();
                             if let Some(name) = &row_title {
                                 shown.append(&row(name, &cards));
                             } else {
-                                let grid = gtk::FlowBox::builder()
-                                    .selection_mode(gtk::SelectionMode::None)
-                                    .homogeneous(true)
-                                    .min_children_per_line(1)
-                                    .max_children_per_line(14)
-                                    .row_spacing(28)
-                                    .column_spacing(24)
-                                    .valign(gtk::Align::Start)
-                                    .build();
+                                let grid = card_grid();
                                 for (i, c) in cards.iter().enumerate() {
                                     grid.append(c);
                                     if let Some(child) = grid.child_at_index(i as i32) {
@@ -657,10 +1117,12 @@ fn list_screen(
             ));
         }
     ));
-    retry.connect_clicked({
-        let load = load.clone();
-        move |_| load()
-    });
+    if let Some(retry) = fb.retry_button() {
+        retry.connect_clicked({
+            let load = load.clone();
+            move |_| load()
+        });
+    }
     load();
 }
 
@@ -739,24 +1201,10 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
         .hexpand(true)
         .build();
     content.append(&entry);
-    let status = status_label();
-    status.set_visible(false);
-    let retry = gtk::Button::builder()
-        .label("Try again")
-        .halign(gtk::Align::Start)
-        .visible(false)
-        .build();
-    let grid = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .homogeneous(true)
-        .min_children_per_line(1)
-        .max_children_per_line(14)
-        .row_spacing(28)
-        .column_spacing(24)
-        .valign(gtk::Align::Start)
-        .build();
-    content.append(&status);
-    content.append(&retry);
+    let (feedback, fb) = Feedback::new(Shape::Poster);
+    fb.done();
+    let grid = card_grid();
+    content.append(&feedback);
     content.append(&grid);
     nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
     let ctx = Ctx::new(nav, server);
@@ -770,10 +1218,8 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
         latest,
         #[weak]
         entry,
-        #[weak]
-        status,
-        #[weak]
-        retry,
+        #[strong]
+        fb,
         #[weak]
         grid,
         move || {
@@ -782,19 +1228,15 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
             while let Some(child) = grid.first_child() {
                 grid.remove(&child);
             }
-            status.set_visible(false);
-            retry.set_visible(false);
+            fb.done();
             let Some(term) = search_term(&entry.text()).map(str::to_owned) else {
                 return;
             };
-            status.set_label("Searching…");
-            status.set_visible(true);
+            fb.loading();
             let (ctx, latest) = (ctx.clone(), latest.clone());
             ctx.nav.clone().spawn_on_top(glib::clone!(
-                #[weak]
-                status,
-                #[weak]
-                retry,
+                #[strong]
+                fb,
                 #[weak]
                 grid,
                 async move {
@@ -811,10 +1253,16 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
                         return;
                     }
                     match r {
-                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &status, &retry),
+                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &fb),
                         Ok(items) => {
-                            status.set_visible(items.is_empty());
-                            status.set_label("Nothing found");
+                            if items.is_empty() {
+                                fb.empty(
+                                    "Nothing found",
+                                    "Try a different spelling or fewer words.",
+                                );
+                            } else {
+                                fb.done();
+                            }
                             for (i, it) in items.iter().enumerate() {
                                 let (c, it2) = (ctx.clone(), it.clone());
                                 let sub = (it.kind == "Episode" && !it.series_name.is_empty())
@@ -846,7 +1294,9 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
             *pending.borrow_mut() = Some(id);
         }
     });
-    retry.connect_clicked(move |_| run());
+    if let Some(retry) = fb.retry_button() {
+        retry.connect_clicked(move |_| run());
+    }
     focus_later(&entry);
 }
 
@@ -860,22 +1310,38 @@ fn status_text(text: &str) -> gtk::Label {
 
 fn item_page(ctx: &Rc<Ctx>, item: &Item) {
     let nav = &ctx.nav;
-    let content = body();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 48);
-    content.append(&row);
-    let info = gtk::Box::new(gtk::Orientation::Vertical, 18);
+    let art = gtk::Picture::builder()
+        .content_fit(gtk::ContentFit::Cover)
+        .css_classes(["hero-art"])
+        .can_target(false)
+        .build();
+    let info = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Start)
+        .css_classes(["title-info"])
+        .build();
     let state = Rc::new(RefCell::new(item.clone()));
     let options: screens::OptionsFn = Rc::new({
         let (ctx, info, state) = (ctx.clone(), info.downgrade(), state.clone());
         move |_| watched_dialog(&ctx, &info, &state)
     });
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), Some(options));
-    let ictx = Ctx::new(nav, &ctx.server);
-    let side = ictx.card(item, || {});
-    side.set_sensitive(false);
-    side.set_focusable(false);
-    row.append(&side);
-    row.append(&info);
+    nav.push(
+        &over_art(&art, "scrim-title", &page(&info)),
+        HINTS.to_vec(),
+        Vec::new(),
+        Some(options),
+    );
+    if let Some(id) = item.backdrop_id.clone() {
+        let (ctx, art) = (ctx.clone(), art.downgrade());
+        ctx.nav.clone().spawn_on_top(async move {
+            if let (Some(t), Some(p)) = (fetch_backdrop(&ctx, &id).await, art.upgrade()) {
+                p.set_paintable(Some(&t));
+                p.add_css_class("shown");
+            }
+        });
+    }
     fill_info(ctx, &info, item, &state);
 }
 
@@ -948,20 +1414,48 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Ite
     while let Some(child) = info.first_child() {
         info.remove(&child);
     }
-    info.append(&heading(&item.name, "title-1"));
-    info.append(
-        &gtk::Label::builder()
-            .label(meta_line(item))
-            .halign(gtk::Align::Start)
-            .css_classes(["dim-label"])
-            .build(),
-    );
+    let title = heading(&item.name, "title-1");
+    title.set_wrap(true);
+    title.set_xalign(0.0);
+    title.set_max_width_chars(28);
+    info.append(&title);
+    let chips_row = gtk::Box::builder()
+        .spacing(12)
+        .halign(gtk::Align::Start)
+        .build();
+    if item.kind == "Episode" && !item.series_name.is_empty() {
+        chips_row.append(
+            &gtk::Label::builder()
+                .label(hero_meta(&Item {
+                    year: None,
+                    minutes: None,
+                    played: false,
+                    ..item.clone()
+                }))
+                .css_classes(["hero-meta"])
+                .margin_end(4)
+                .build(),
+        );
+    }
+    for (text, class) in chips(item) {
+        chips_row.append(
+            &gtk::Label::builder()
+                .label(text)
+                .css_classes(["chip", class])
+                .build(),
+        );
+    }
+    info.append(&chips_row);
     info.append(
         &gtk::Label::builder()
             .label(&item.overview)
             .wrap(true)
-            .max_width_chars(70)
+            .lines(5)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .max_width_chars(64)
+            .xalign(0.0)
             .halign(gtk::Align::Start)
+            .css_classes(["hero-overview"])
             .build(),
     );
     let reload: Rc<dyn Fn()> = Rc::new({
@@ -990,11 +1484,14 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Ite
         }
     });
     let start = player::start_position(item);
-    let button = |label: String, from: f64| {
+    let button = |label: String, from: f64, primary: bool| {
         let b = gtk::Button::builder()
             .label(label)
             .halign(gtk::Align::Start)
             .build();
+        if primary {
+            b.add_css_class("primary");
+        }
         b.connect_clicked({
             let (nav, server, item, reload) = (
                 ctx.nav.clone(),
@@ -1010,12 +1507,16 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Ite
         b
     };
     let first = if start > 0.0 {
-        let resume = button(format!("Resume from {}", player::format_time(start)), start);
+        let resume = button(
+            format!("Resume from {}", player::format_time(start)),
+            start,
+            true,
+        );
         info.append(&resume);
-        info.append(&button("Play from the start".to_owned(), 0.0));
+        info.append(&button("Play from the start".to_owned(), 0.0, false));
         resume
     } else {
-        let play = button("Play".to_owned(), 0.0);
+        let play = button("Play".to_owned(), 0.0, true);
         info.append(&play);
         play
     };
@@ -1125,5 +1626,78 @@ mod tests {
             ..item("x", Some(1979), Some(45))
         };
         assert_eq!(meta_line(&watched), "1979  ·  45 min  ·  Watched");
+    }
+
+    /// `LOOK-13`: the hero's line says what the item is.
+    #[test]
+    fn the_hero_line_names_the_kind_and_the_rating() {
+        let movie = Item {
+            kind: "Movie".into(),
+            rating: "PG-13".into(),
+            ..item("x", Some(1979), Some(119))
+        };
+        assert_eq!(hero_meta(&movie), "1979  ·  1 h 59 min  ·  PG-13");
+        let ep = Item {
+            kind: "Episode".into(),
+            series_name: "Severance".into(),
+            season: Some(1),
+            episode: Some(2),
+            ..item("Half Loop", None, Some(50))
+        };
+        assert_eq!(hero_meta(&ep), "Severance  ·  S1 E2  ·  50 min");
+        let series = Item {
+            kind: "Series".into(),
+            is_folder: true,
+            ..item("x", Some(2022), None)
+        };
+        assert_eq!(hero_meta(&series), "Series  ·  2022");
+        let library = Item {
+            is_folder: true,
+            ..item("Movies", None, None)
+        };
+        assert_eq!(hero_meta(&library), "Library");
+    }
+
+    /// `LOOK-15`: chips for year, run time, rating, watched, in that order; none when unknown.
+    #[test]
+    fn a_title_page_has_chips_for_what_is_known() {
+        let full = Item {
+            rating: "R".into(),
+            played: true,
+            ..item("x", Some(1979), Some(45))
+        };
+        assert_eq!(
+            chips(&full),
+            vec![
+                ("1979".to_owned(), "chip"),
+                ("45 min".to_owned(), "chip"),
+                ("R".to_owned(), "chip-rating"),
+                ("Watched".to_owned(), "chip-watched"),
+            ]
+        );
+        assert!(chips(&item("x", None, None)).is_empty());
+    }
+
+    /// `LOOK-14`: a landscape card uses the backdrop, an episode its own still, and falls back
+    /// to the poster.
+    #[test]
+    fn a_landscape_card_picks_the_widest_picture_it_has() {
+        let mut movie = Item {
+            kind: "Movie".into(),
+            has_poster: true,
+            backdrop_id: Some("b".into()),
+            ..item("x", None, None)
+        };
+        assert_eq!(landscape_art(&movie), Some(("b".into(), Art::Backdrop)));
+        movie.backdrop_id = None;
+        assert_eq!(landscape_art(&movie), Some(("i".into(), Art::Poster)));
+        let ep = Item {
+            kind: "Episode".into(),
+            backdrop_id: Some("series".into()),
+            ..movie.clone()
+        };
+        assert_eq!(landscape_art(&ep), Some(("i".into(), Art::Poster)));
+        movie.has_poster = false;
+        assert_eq!(landscape_art(&movie), None);
     }
 }

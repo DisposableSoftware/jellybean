@@ -44,10 +44,17 @@ keys -k Return; sleep 2.5          # Play: the fake has no video here, so the er
 shot "$OUT/browse-4-play.png"
 keys -k Escape; sleep 0.8          # back from the player
 keys -k Escape; sleep 0.8          # back from the title
+keys -k Return; sleep 1.5          # Continue Watching, first card: a title with a backdrop
+shot "$OUT/browse-4b-title-art.png"
+keys -k Escape; sleep 0.8
 
 keys -k Down; sleep 0.4
 keys -k Right                       # the Search card comes first in the row; Movies is next
-keys -k Return; sleep 3
+touch "$FAKE/slow-items"
+keys -k Return; sleep 0.8
+shot "$OUT/browse-5a-skeleton.png"
+sleep 3
+rm "$FAKE/slow-items"
 shot "$OUT/browse-5-library.png"
 check "the library was asked for sorted, limited (BRW-2)" yes "$(grep -E 'GET /Items\?userId=U1&parentId=lib0&recursive=true.*sortBy=SortName&limit=200' "$FAKE/log" | head -1 | grep -q . && echo yes)"
 keys -k Down; keys -k Right
@@ -57,6 +64,11 @@ keys -k Escape; sleep 0.8
 touch "$FAKE/fail-items"
 keys -k Down; keys -k Right; keys -k Return; sleep 2
 shot "$OUT/browse-7-error.png"
+keys -k Escape; sleep 0.5
+
+rm "$FAKE/fail-items"; touch "$FAKE/empty-items"
+keys -k Down; keys -k Right; keys -k Return; sleep 2
+shot "$OUT/browse-8-empty.png"
 keys -k Escape; sleep 0.5
 
 echo "screenshots in $OUT"

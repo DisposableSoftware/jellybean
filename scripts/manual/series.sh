@@ -5,7 +5,7 @@
 # Opens a series from a library of the fake Jellyfin: its seasons, a season's episodes, an
 # episode, then next and previous across seasons, the end of an episode (the next one plays),
 # the end of the series, and marking an episode unwatched. Run through headless.sh at 1280x800
-# (the library grid has four columns there):
+# (the library grid has five columns there):
 #   HEADLESS_RES=1280x800 HEADLESS_SCALE=1 OUT=/tmp/shots scripts/manual/headless.sh scripts/manual/series.sh
 # Screenshots go to $OUT as series-*.png. Needs `nix build` first.
 cd "$(dirname "$0")/../.." || exit 1
@@ -37,8 +37,8 @@ launch "$T/cfg"; sleep 2
 keys -k Return                      # the saved server: home
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
-keys -k Down; keys -k Right; keys -k Right; keys -k Return; sleep 3   # Libraries row (Search, Movies), Shows, its grid
-keys -k Down; keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right
+keys -k Down; sleep 0.4; keys -k Right; sleep 0.2; keys -k Right; sleep 0.2; keys -k Return; sleep 3   # Libraries row (Search, Movies), Shows, its grid
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right
 shot "$OUT/series-0-library.png"
 keys -k Return; sleep 2.5                                    # the series
 shot "$OUT/series-1-seasons.png"
@@ -92,7 +92,7 @@ check "marking unwatched is a DELETE (BRW-9)" 1 "$(asked 'DELETE /UserPlayedItem
 
 # a series with one season goes straight to its episodes (BRW-8)
 keys -k Escape; sleep 1; keys -k Escape; sleep 1; keys -k Escape; sleep 1   # title, episodes, seasons: the library
-keys -k Down; keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right; keys -k Right
 keys -k Return; sleep 3
 shot "$OUT/series-11-one-season.png"
 check "a one-season series skips the seasons screen (BRW-8)" 1 "$(asked 'GET /Shows/s2/Episodes?userId=U1&fields=Overview&seasonId=sea21')"

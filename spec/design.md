@@ -34,7 +34,7 @@ Instant, never animated in position. The focused card gets a solid `mauve` outli
 
 ## Motion
 
-Only these, each at most 150 ms, none delaying input: card scale on focus (120 ms), a new screen fading in (120 ms), the player overlay fading in and out (150 ms), backdrop swap fading in once the image is decoded (150 ms), skeleton shimmer is not used (static `mantle` blocks). Focus moves, scrolling and key handling never wait for any of it.
+Only these, each at most 150 ms, none delaying input: card scale on focus (120 ms), a new screen fading in (120 ms), the player overlay fading in and out (150 ms), backdrop swap fading in once the image is decoded (150 ms), skeleton shimmer is not used (static `surface0` blocks at 55 % opacity). Focus moves, scrolling and key handling never wait for any of it.
 
 ## Screens
 

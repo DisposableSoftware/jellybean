@@ -5,11 +5,11 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists. Playback: PlaybackInfo answers with one direct-play source (two audio
+when DIR/expire exists. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each."""
-import http.server, json, os, re, struct, sys, urllib.parse, zlib
+import http.server, json, os, re, struct, sys, time, urllib.parse, zlib
 
 d = d_dir = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
@@ -35,6 +35,8 @@ def episode(sid, n_season, e):
 def all_episodes(sid):
     return [episode(sid, n + 1, e) for n, (_, _, eps) in enumerate(SERIES[sid][1]) for e in eps]
 
+
+NO_BACKDROP = {"t2", "t5"}
 
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
@@ -63,6 +65,12 @@ def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie")
         d["RunTimeTicks"] = mins * 600_000_000
     if poster:
         d["ImageTags"] = {"Primary": "tag"}
+    if kind in ("Movie", "Series") and i not in NO_BACKDROP:
+        d["BackdropImageTags"] = ["tag"]
+        d["OfficialRating"] = ["PG-13", "R", "PG"][sum(i.encode()) % 3]
+    if kind == "Episode":
+        d["ParentBackdropImageTags"] = ["tag"]
+        d["ParentBackdropItemId"] = "t3"
     pos = os.path.join(d_dir, "pos-" + i)
     if os.path.exists(os.path.join(d_dir, "played-" + i)):
         d["UserData"] = {"PlaybackPositionTicks": 0, "Played": True}
@@ -151,9 +159,17 @@ class H(http.server.BaseHTTPRequestHandler):
             if os.path.exists(os.path.join(d, "no-resume")):
                 self.reply(200, {"Items": [], "TotalRecordCount": 0})
             else:
-                self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])], "TotalRecordCount": 4})
+                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])]
+                for n, it in enumerate(items):
+                    if "UserData" not in it:
+                        it["UserData"] = {"PlaybackPositionTicks": it["RunTimeTicks"] * (n + 1) // 6, "Played": False}
+                self.reply(200, {"Items": items, "TotalRecordCount": 4})
         elif p == "/Items":
-            if os.path.exists(os.path.join(d, "fail-items")):
+            if os.path.exists(os.path.join(d, "slow-items")):
+                time.sleep(3)
+            if os.path.exists(os.path.join(d, "empty-items")):
+                self.reply(200, {"Items": [], "TotalRecordCount": 0})
+            elif os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
             elif "searchTerm=" in self.path:
                 term = urllib.parse.unquote(self.path.split("searchTerm=")[1].split("&")[0]).lower()
@@ -201,7 +217,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.reply(200, {})
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
-            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100)
+            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100, *((320, 180) if "/Items/e" in p else (200, 300)))
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))
@@ -229,6 +245,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 with open(os.path.join(d, "pos-" + b.get("ItemId", "x")), "w") as f:
                     f.write(str(b.get("PositionTicks", 0)))
             self.reply(204)
+        elif p.startswith("/Items/") and p.endswith("/Images/Backdrop"):
+            n = sum(p.encode()) % 7
+            body = png(40 + n * 20, 50 + (n * 37) % 100, 90 + (n * 29) % 120, 640, 360)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif p == "/Sessions/Logout":
             self.reply(204)
         else:

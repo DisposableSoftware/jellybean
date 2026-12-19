@@ -87,7 +87,12 @@ pub struct Nav {
 
 impl Nav {
     pub fn new(window: &gtk::ApplicationWindow, shared: Rc<Shared>) -> Rc<Self> {
-        let stack = gtk::Stack::builder().hexpand(true).vexpand(true).build();
+        let stack = gtk::Stack::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .transition_duration(120)
+            .build();
         let bar = gtk::Box::builder()
             .spacing(24)
             .halign(gtk::Align::Center)

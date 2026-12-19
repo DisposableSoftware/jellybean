@@ -459,6 +459,33 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
     );
 }
 
+/// `LOOK-13`, `LOOK-15`: a backdrop is a request for wide art; an item names the item whose
+/// art to show, and its rating.
+#[test]
+fn a_backdrop_is_wide_art_and_an_item_names_whose_to_show() {
+    let s = fake(&[(
+        "GET /Items/a1/Images/Backdrop?maxWidth=1280",
+        &[(200, "JPEG")],
+    )]);
+    let c = Client::new("d");
+    assert_eq!(
+        &run(c.backdrop(&s.address, "TOK", "a1", 1280)).unwrap()[..],
+        b"JPEG"
+    );
+    let v: Value = serde_json::from_str(
+        r#"{"Items":[
+ {"Id":"m","Name":"Own","BackdropImageTags":["x"],"OfficialRating":"PG-13"},
+ {"Id":"e","Name":"Episode","BackdropImageTags":[],"ParentBackdropImageTags":["y"],"ParentBackdropItemId":"series"},
+ {"Id":"n","Name":"None","BackdropImageTags":[]}]}"#,
+    )
+    .unwrap();
+    let items = parse_items(&v);
+    assert_eq!(items[0].backdrop_id.as_deref(), Some("m"));
+    assert_eq!(items[0].rating, "PG-13");
+    assert_eq!(items[1].backdrop_id.as_deref(), Some("series"));
+    assert_eq!(items[2].backdrop_id, None);
+}
+
 const DIRECT: &str = r#"{"PlaySessionId":"ps1","MediaSources":[{"Id":"ms1","SupportsDirectPlay":true,"SupportsDirectStream":true,"DefaultAudioStreamIndex":1,"DefaultSubtitleStreamIndex":-1,"MediaStreams":[
  {"Index":0,"Type":"Video","Codec":"h264"},
  {"Index":1,"Type":"Audio","Language":"eng","Codec":"ac3","Channels":6,"IsDefault":true},

@@ -34,7 +34,7 @@ window.jellybean label.dim-label {{ color: @subtext0; }}
 window.jellybean label.title-1 {{ font-size: {t1}px; font-weight: 800; }}
 window.jellybean label.title-2 {{ font-size: {t2}px; font-weight: 800; }}
 window.jellybean label.heading {{ font-size: {body}px; font-weight: 700; }}
-window.jellybean label.row-title {{ font-size: {t3}px; font-weight: 800; }}
+window.jellybean label.row-title {{ font-size: {t3}px; font-weight: 800; margin-left: {room}px; }}
 window.jellybean scrolledwindow, window.jellybean viewport {{ background: transparent; }}
 window.jellybean .focus-room {{ padding: {room}px; }}
 window.jellybean .hint-bar label {{ font-size: {small}px; color: @subtext0; }}
@@ -46,15 +46,70 @@ window.jellybean button {{
   font-size: {body}px; font-weight: 700;
 }}
 window.jellybean button:hover {{ background: @surface1; }}
-window.jellybean button.card {{ padding: {cp}px; min-height: 0; border-radius: {br}px; }}
 window.jellybean button.tv-focus {{ background: @surface1; }}
 window.jellybean .tv-focus {{ outline: {ow}px solid @mauve; outline-offset: {oo}px; }}
-window.jellybean .poster {{ min-width: {pw}px; min-height: {ph}px; background: @mantle; border-radius: {pr}px; }}
+window.jellybean button.tv-focus {{ box-shadow: 0 0 {glow}px alpha(@mauve, 0.45); }}
+window.jellybean button.primary {{ background: @mauve; color: @base; padding: 0 {pp}px; margin-top: {cp}px; }}
+window.jellybean button.primary label {{ color: @base; }}
+window.jellybean button.primary:hover, window.jellybean button.primary.tv-focus {{ background: @mauve; }}
+
+window.jellybean button.card {{
+  padding: 0; min-height: 0; background: transparent; border-radius: {pr}px;
+  transition: transform 120ms ease-out;
+}}
+window.jellybean button.card:hover {{ background: transparent; }}
+window.jellybean button.card.tv-focus {{
+  background: transparent; outline: 0px solid transparent; box-shadow: none; transform: scale(1.04);
+}}
+window.jellybean .poster, window.jellybean .thumb {{ background: @mantle; border-radius: {pr}px; }}
+window.jellybean .skeleton {{ background: alpha(@surface0, 0.55); border-radius: {pr}px; }}
+window.jellybean .poster, window.jellybean .skeleton-poster {{ min-width: {pw}px; min-height: {ph}px; }}
+window.jellybean .thumb, window.jellybean .skeleton-thumb {{ min-width: {tw}px; min-height: {th}px; }}
+window.jellybean button.card.tv-focus .poster, window.jellybean button.card.tv-focus .thumb {{
+  outline: {ow}px solid @mauve; outline-offset: {oo}px; box-shadow: 0 0 {glow}px alpha(@mauve, 0.5);
+}}
+window.jellybean .skeleton-line {{ background: alpha(@surface0, 0.55); border-radius: {pb}px; min-height: {pb2}px; min-width: {sl}px; }}
 window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @surface1; }}
 window.jellybean .poster-check {{ background: @mauve; color: @base; border-radius: {pr}px; padding: 0 {cp}px; margin: {cp}px; font-weight: 800; }}
 window.jellybean progressbar.card-progress {{ margin: 0 {cp}px; }}
-window.jellybean .card-title {{ font-size: {small}px; font-weight: 700; }}
+window.jellybean progressbar.thumb-progress {{ margin: 0 {cp}px {cp}px {cp}px; }}
+window.jellybean progressbar.thumb-progress trough {{ background: alpha(@mantle, 0.8); min-height: {pb2}px; }}
+window.jellybean progressbar.thumb-progress progress {{ min-height: {pb2}px; }}
+window.jellybean .card-title {{ font-size: {small}px; font-weight: 700; margin-top: {cp}px; }}
 window.jellybean .card-sub {{ font-size: {small}px; color: @subtext0; }}
+
+window.jellybean .hero-art {{ opacity: 0; transition: opacity 150ms ease-out; }}
+window.jellybean .hero-art.shown {{ opacity: 1; }}
+window.jellybean .scrim {{
+  background-image: linear-gradient(to right, alpha(@base, 0.92) 0%, alpha(@base, 0.55) 45%, alpha(@base, 0.1) 100%),
+                    linear-gradient(to bottom, alpha(@base, 0.2) 0%, alpha(@base, 0.75) 40%, @base 62%);
+}}
+window.jellybean .scrim-title {{
+  background-image: linear-gradient(to right, alpha(@base, 0.94) 0%, alpha(@base, 0.6) 50%, alpha(@base, 0.15) 100%),
+                    linear-gradient(to bottom, alpha(@base, 0.1) 0%, alpha(@base, 0.5) 55%, @base 100%);
+}}
+window.jellybean .page-body {{ padding: {p40}px {pad}px; }}
+window.jellybean .page-body > label.title-2 {{ margin-left: {room}px; }}
+window.jellybean .page-x {{ padding: 0 0 0 {pad}px; }}
+window.jellybean .hero-text {{ min-height: {hh}px; padding: {p40}px {hm}px {br}px {hm}px; }}
+window.jellybean .title-info {{ padding: {pad}px {hm}px; }}
+window.jellybean label.hero-title {{ font-size: {t4}px; font-weight: 800; }}
+window.jellybean label.hero-meta {{ color: @subtext0; font-weight: 700; }}
+window.jellybean label.hero-overview {{ color: @text; }}
+window.jellybean .chip {{ background: alpha(@surface0, 0.9); border-radius: {pr}px; padding: {cp2}px {chp}px; font-weight: 700; }}
+window.jellybean .chip-rating {{ background: transparent; border: 2px solid @surface1; padding: {cp3}px {chp}px; }}
+window.jellybean .chip-watched {{ background: @mauve; }}
+window.jellybean .chip-watched label, window.jellybean label.chip-watched {{ color: @base; }}
+
+window.jellybean .state-panel {{ background: @mantle; border-radius: {pbig}px; padding: {pbig}px {pbig2}px; }}
+window.jellybean label.state-glyph {{
+  background: @surface0; color: @mauve; border-radius: 999px; font-size: {t1}px; font-weight: 800;
+  min-width: {gl}px; min-height: {gl}px;
+}}
+window.jellybean label.state-glyph.error {{ color: @red; }}
+window.jellybean label.state-title {{ font-size: {t2}px; font-weight: 800; }}
+window.jellybean label.state-detail {{ color: @subtext0; }}
+
 window.jellybean entry {{
   min-height: {bh}px; padding: 0 {bp}px; border-radius: {br}px; font-size: {body}px;
   background: @surface0; color: @text; border: 2px solid @surface1; box-shadow: none;
@@ -62,28 +117,52 @@ window.jellybean entry {{
 window.jellybean progressbar trough {{ background: @surface0; min-height: {pb}px; border-radius: {pb}px; }}
 window.jellybean progressbar progress {{ background: @mauve; min-height: {pb}px; border-radius: {pb}px; }}
 window.jellybean .player {{ background: #000000; }}
-window.jellybean .player-overlay {{ background: rgba(24, 24, 37, 0.88); padding: {pad}px; }}
+window.jellybean .player-overlay {{
+  background-image: linear-gradient(to top, alpha(@mantle, 0.96) 0%, alpha(@mantle, 0.85) 60%, alpha(@mantle, 0) 100%);
+  padding: {pad2}px {pad}px {pad}px {pad}px; transition: opacity 150ms ease-out;
+}}
+window.jellybean .player-overlay.player-note {{ background-image: none; background: alpha(@mantle, 0.92); border-radius: {br}px; padding: {cp}px {bp}px; }}
+window.jellybean .player-overlay.faded {{ opacity: 0; }}
 window.jellybean .player-overlay label.player-title {{ font-size: {t2}px; font-weight: 800; }}
-window.jellybean .player-picker {{ background: rgba(24, 24, 37, 0.94); padding: {pad}px; border-radius: {br}px; }}
+window.jellybean .player-overlay progressbar trough, window.jellybean .player-overlay progressbar progress {{ min-height: {pb3}px; }}
+window.jellybean .player-picker {{ background: alpha(@mantle, 0.96); padding: {pad}px; border-radius: {pbig}px; }}
 window.jellybean .player-picker button {{ min-width: {pw2}px; }}
 "#,
         body = p(20.0),
-        small = p(16.0),
-        t1 = p(44.0),
+        small = p(20.0),
+        t1 = p(56.0),
         t2 = p(32.0),
         t3 = p(26.0),
+        t4 = p(40.0),
         bh = p(64.0),
         bp = p(28.0),
+        pp = p(40.0),
         br = p(16.0),
         cp = p(8.0),
-        room = p(8.0),
+        cp2 = p(6.0),
+        cp3 = p(4.0),
+        chp = p(16.0),
+        room = p(24.0),
+        glow = p(16.0),
         ow = p(4.0),
         oo = p(2.0),
         pw = p(200.0),
         ph = p(300.0),
+        tw = p(288.0),
+        th = p(162.0),
         pr = p(12.0),
         pb = p(10.0),
-        pad = p(32.0),
+        pb2 = p(8.0),
+        pb3 = p(6.0),
+        hh = p(150.0),
+        p40 = p(40.0),
+        hm = p(72.0),
+        gl = p(112.0),
+        sl = p(160.0),
+        pbig = p(24.0),
+        pbig2 = p(64.0),
+        pad = p(48.0),
+        pad2 = p(96.0),
         pw2 = p(520.0),
     )
 }
@@ -163,7 +242,53 @@ mod tests {
                 "every rule is scoped: {line}"
             );
         }
-        assert!(!css(1.0).contains("box-shadow: 0"), "no shadows (LOOK-5)");
-        assert!(!css(1.0).contains("transition") && !css(1.0).contains("animation"));
+        assert!(!css(1.0).contains("animation"), "no keyframes (LOOK-19)");
+    }
+
+    /// `LOOK-5`: the only shadow is the mauve focus glow.
+    #[test]
+    fn the_only_shadow_is_the_focus_glow() {
+        for line in css(1.0).lines().filter(|l| l.contains("box-shadow")) {
+            assert!(
+                line.contains("box-shadow: none") || line.contains("alpha(@mauve"),
+                "{line}"
+            );
+        }
+    }
+
+    /// `LOOK-19`: every transition is 150 ms or less.
+    #[test]
+    fn no_transition_is_longer_than_150_ms() {
+        let css = css(1.0);
+        let mut seen = 0;
+        for part in css.split("transition:").skip(1) {
+            let ms: u32 = part
+                .split("ms")
+                .next()
+                .and_then(|p| p.rsplit(' ').next())
+                .and_then(|n| n.parse().ok())
+                .expect("a duration in ms");
+            assert!(ms <= 150, "{ms} ms");
+            seen += 1;
+        }
+        assert!(seen >= 3, "card scale, backdrop and player overlay move");
+    }
+
+    /// `LOOK-12`: no text under 20 px at 720p. `LOOK-16`: the scrolled rows leave room for the
+    /// outline, the glow and the scale.
+    #[test]
+    fn text_is_at_least_20_px_and_rows_leave_room_for_the_focus() {
+        let css = css(1.0);
+        for part in css.split("font-size:").skip(1) {
+            let n: u32 = part
+                .trim_start()
+                .split("px")
+                .next()
+                .and_then(|n| n.parse().ok())
+                .expect("px");
+            assert!(n >= 20, "{n}");
+        }
+        assert!(css.contains(".focus-room { padding: 24px; }"));
+        assert!(css.contains("transform: scale(1.04)"));
     }
 }

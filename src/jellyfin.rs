@@ -403,6 +403,18 @@ impl Client {
         self.send("GET", address, &path, Some(token), None).await
     }
 
+    /// `GET /Items/{id}/Images/Backdrop` (`LOOK-13`): wide art, at most `max_width` px across.
+    pub async fn backdrop(
+        &self,
+        address: &str,
+        token: &str,
+        id: &str,
+        max_width: u32,
+    ) -> Result<glib::Bytes, Error> {
+        let path = format!("/Items/{}/Images/Backdrop?maxWidth={max_width}", escape(id));
+        self.send("GET", address, &path, Some(token), None).await
+    }
+
     /// `GET /Users/Me` (`ACCT-12`).
     pub async fn check_session(&self, address: &str, token: &str) -> Result<(), Error> {
         self.request("GET", address, "/Users/Me", Some(token), None)
@@ -447,6 +459,22 @@ pub struct Item {
     /// `UserData`: where the user stopped, in ticks, and whether it counts as watched.
     pub position_ticks: i64,
     pub played: bool,
+    /// The item whose backdrop to show: its own, else its series' or parent's (`LOOK-13`).
+    pub backdrop_id: Option<String>,
+    /// `OfficialRating`, such as `PG-13` (`LOOK-15`).
+    pub rating: String,
+}
+
+/// Which item has the art to show behind this one (`LOOK-13`).
+fn backdrop_id(i: &Value) -> Option<String> {
+    let has = |k: &str| i[k].as_array().is_some_and(|a| !a.is_empty());
+    if has("BackdropImageTags") {
+        i["Id"].as_str().map(str::to_owned)
+    } else if has("ParentBackdropImageTags") {
+        i["ParentBackdropItemId"].as_str().map(str::to_owned)
+    } else {
+        None
+    }
 }
 
 fn parse_items(v: &Value) -> Vec<Item> {
@@ -472,6 +500,8 @@ fn parse_items(v: &Value) -> Vec<Item> {
                             .as_i64()
                             .unwrap_or(0),
                         played: i["UserData"]["Played"].as_bool().unwrap_or(false),
+                        backdrop_id: backdrop_id(i),
+                        rating: i["OfficialRating"].as_str().unwrap_or_default().to_owned(),
                     })
                 })
                 .collect()
