@@ -442,9 +442,10 @@ impl Client {
         token: &str,
         id: &str,
         tag: &str,
+        width: u32,
     ) -> Result<glib::Bytes, Error> {
         let path = format!(
-            "/Items/{}/Images/Primary?maxWidth={POSTER_WIDTH}&tag={}",
+            "/Items/{}/Images/Primary?maxWidth={width}&tag={}",
             escape(id),
             escape(tag)
         );
@@ -488,9 +489,6 @@ pub const SEARCH_LIMIT: u64 = 60;
 
 /// Items per library request (`PERF-5`).
 pub const LIBRARY_PAGE: u64 = 100;
-
-/// The width asked for when fetching a poster (`BRW-3`).
-pub const POSTER_WIDTH: u32 = 400;
 
 fn escape(s: &str) -> String {
     glib::Uri::escape_string(s, None, false).to_string()

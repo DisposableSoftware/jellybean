@@ -3,7 +3,7 @@
 use crate::accounts::Server;
 use crate::homecache::{self, Rows};
 use crate::imagecache;
-use crate::jellyfin::{Error, Item, POSTER_WIDTH};
+use crate::jellyfin::{Error, Item};
 use crate::player;
 use crate::screens::{self, Nav};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -27,8 +27,8 @@ const HERO_BACKDROP_WIDTH: u32 = 1280;
 /// A backdrop is fetched once the focus has rested this long (`LOOK-13`).
 const HERO_DELAY: Duration = Duration::from_millis(150);
 
-/// Decoded backdrops kept per screen.
-const BACKDROP_CACHE: usize = 24;
+/// Decoded backdrops kept per screen (`PERF-13`).
+const BACKDROP_CACHE: usize = 3;
 
 const HINTS: [(&str, &str); 2] = [("Select", "accept"), ("Back", "back")];
 
@@ -110,6 +110,7 @@ struct PosterJob {
     id: String,
     tag: String,
     art: Art,
+    width: u32,
     picture: glib::WeakRef<gtk::Picture>,
     letter: glib::WeakRef<gtk::Label>,
 }
@@ -121,13 +122,6 @@ impl PosterJob {
         self.picture
             .upgrade()
             .is_none_or(|p| p.widget_name() != self.key || !p.is_mapped())
-    }
-
-    fn width(&self) -> u32 {
-        match self.art {
-            Art::Poster => POSTER_WIDTH,
-            Art::Backdrop => CARD_BACKDROP_WIDTH,
-        }
     }
 }
 
@@ -182,7 +176,10 @@ struct Ctx {
     wake: Wake,
     dir: std::path::PathBuf,
     on_focus: RefCell<Option<FocusHook>>,
-    backdrops: RefCell<HashMap<String, gdk::Texture>>,
+    backdrops: RefCell<imagecache::Recent<gdk::Texture>>,
+    /// The widths to ask for posters and card backdrops at this window's scale (`PERF-13`).
+    poster_width: u32,
+    thumb_width: u32,
 }
 
 impl Ctx {
@@ -190,6 +187,16 @@ impl Ctx {
     /// At most `POSTER_WORKERS` jobs run at once (`BRW-3`, `PERF-4`), and it sleeps when
     /// there is nothing to do.
     fn new(nav: &Rc<Nav>, server: &Server) -> Rc<Self> {
+        let scale = nav.window().map_or(1.0, |w| {
+            let h = if w.height() > 0 {
+                w.height()
+            } else {
+                w.default_height()
+            };
+            crate::theme::scale_for(h) * f64::from(w.scale_factor())
+        });
+        let poster_width = imagecache::width_for(200.0, scale, 200, 400);
+        let thumb_width = imagecache::width_for(288.0, scale, 300, CARD_BACKDROP_WIDTH);
         let ctx = Rc::new(Self {
             nav: nav.clone(),
             server: server.clone(),
@@ -197,7 +204,9 @@ impl Ctx {
             wake: Wake::default(),
             dir: imagecache::dir(),
             on_focus: RefCell::default(),
-            backdrops: RefCell::default(),
+            backdrops: RefCell::new(imagecache::Recent::new(BACKDROP_CACHE)),
+            poster_width,
+            thumb_width,
         });
         let c = ctx.clone();
         nav.spawn_on_top(async move {
@@ -238,8 +247,7 @@ impl Ctx {
             return;
         }
         if let Some(bytes) = on_disk {
-            between_frames().await;
-            texture = gdk::Texture::from_bytes(&bytes).ok();
+            texture = imagecache::decode(bytes).await;
             if texture.is_none() {
                 imagecache::remove(&self.dir, &job.key).await;
             } else {
@@ -255,18 +263,19 @@ impl Ctx {
             let (addr, token) = (&self.server.address, &session.token);
             let client = &self.nav.shared.client;
             let got = match job.art {
-                Art::Poster => client.poster(addr, token, &job.id, &job.tag).await,
+                Art::Poster => {
+                    client
+                        .poster(addr, token, &job.id, &job.tag, job.width)
+                        .await
+                }
                 Art::Backdrop => {
                     client
-                        .backdrop(addr, token, &job.id, &job.tag, job.width())
+                        .backdrop(addr, token, &job.id, &job.tag, job.width)
                         .await
                 }
             };
-            if got.is_ok() {
-                between_frames().await;
-            }
             if let Ok(bytes) = got
-                && let Ok(t) = gdk::Texture::from_bytes(&bytes)
+                && let Some(t) = imagecache::decode(bytes.clone()).await
             {
                 texture = Some(t);
                 crate::perf::mark("poster", "net");
@@ -300,8 +309,8 @@ impl Ctx {
         picture.set_widget_name("");
         let Some((id, tag, art)) = art else { return };
         let width = match art {
-            Art::Poster => POSTER_WIDTH,
-            Art::Backdrop => CARD_BACKDROP_WIDTH,
+            Art::Poster => self.poster_width,
+            Art::Backdrop => self.thumb_width,
         };
         let kind = if art == Art::Poster { "p" } else { "b" };
         picture.set_widget_name(&imagecache::key(kind, &id, &tag, width));
@@ -321,7 +330,12 @@ impl Ctx {
             return;
         }
         let mut parts = key.splitn(4, '-');
-        let (Some(kind), Some(id), Some(tag)) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(kind), Some(id), Some(tag), Some(width)) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next().and_then(|w| w.parse::<u32>().ok()),
+        ) else {
             return;
         };
         self.queue.borrow_mut().push_back(PosterJob {
@@ -332,6 +346,7 @@ impl Ctx {
             },
             id: id.to_owned(),
             tag: tag.to_owned(),
+            width,
             key,
             picture: picture.downgrade(),
             letter: letter.downgrade(),
@@ -764,25 +779,34 @@ fn heading(text: &str, class: &str) -> gtk::Label {
 
 /// A line of cards that scrolls sideways (`BRW-1`).
 fn row(title: &str, cards: &[gtk::Button]) -> gtk::Box {
+    let (r, strip, scroller) = row_shell(title);
+    for c in cards {
+        strip.append(c);
+        watch_card(&scroller, &strip, c);
+    }
+    r
+}
+
+/// A row with no cards yet: the box, its strip and its scroller (`PERF-14`).
+fn row_shell(title: &str) -> (gtk::Box, gtk::Box, gtk::ScrolledWindow) {
     // `focus-room` leaves space for the focus outline, which a scrolled window would otherwise clip.
     let strip = gtk::Box::builder()
         .spacing(24)
         .css_classes(["focus-room"])
         .build();
-    for c in cards {
-        strip.append(c);
-    }
     let scroller = gtk::ScrolledWindow::builder()
         .child(&strip)
         .vscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_height(true)
         .focusable(false)
         .build();
-    keep_focus_in_view(&scroller, &strip, cards);
+    if let Some(vp) = scroller.child().and_downcast::<gtk::Viewport>() {
+        vp.set_scroll_to_focus(false);
+    }
     let r = gtk::Box::new(gtk::Orientation::Vertical, 0);
     r.append(&heading(title, "row-title"));
     r.append(&scroller);
-    r
+    (r, strip, scroller)
 }
 
 /// Where a row scrolls to when `x..x+w` takes focus: the card with `room` px to spare on both
@@ -799,11 +823,8 @@ pub fn scroll_target(value: f64, view: f64, x: f64, w: f64, room: f64) -> f64 {
 }
 
 /// A row keeps the focused card whole, with room around it, instead of GTK's scroll-to-focus.
-fn keep_focus_in_view(scroller: &gtk::ScrolledWindow, strip: &gtk::Box, cards: &[gtk::Button]) {
-    if let Some(vp) = scroller.child().and_downcast::<gtk::Viewport>() {
-        vp.set_scroll_to_focus(false);
-    }
-    for card in cards {
+fn watch_card(scroller: &gtk::ScrolledWindow, strip: &gtk::Box, card: &gtk::Button) {
+    {
         let focus = gtk::EventControllerFocus::new();
         let (scroller, strip, card2) = (scroller.downgrade(), strip.downgrade(), card.downgrade());
         focus.connect_enter(move |_| {
@@ -931,8 +952,8 @@ pub fn chips(item: &Item) -> Vec<(String, &'static str)> {
 
 /// The wide picture for `id`, from the screen's cache or the server (`LOOK-13`).
 async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str, tag: &str) -> Option<gdk::Texture> {
-    if let Some(t) = ctx.backdrops.borrow().get(id) {
-        return Some(t.clone());
+    if let Some(t) = ctx.backdrops.borrow_mut().get(id) {
+        return Some(t);
     }
     let session = ctx.server.session.as_ref()?;
     // The disk cache serves it without a request; the decode waits for a frame to be
@@ -940,8 +961,7 @@ async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str, tag: &str) -> Option<gdk::Textu
     let key = imagecache::key("b", id, tag, HERO_BACKDROP_WIDTH);
     let mut texture = None;
     if let Some(bytes) = imagecache::read(&ctx.dir, &key).await {
-        between_frames().await;
-        texture = gdk::Texture::from_bytes(&bytes).ok();
+        texture = imagecache::decode(bytes).await;
     }
     if texture.is_none() {
         let bytes = ctx
@@ -957,19 +977,14 @@ async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str, tag: &str) -> Option<gdk::Textu
             )
             .await
             .ok()?;
-        between_frames().await;
-        texture = Some(gdk::Texture::from_bytes(&bytes).ok()?);
+        texture = Some(imagecache::decode(bytes.clone()).await?);
         let dir = ctx.dir.clone();
         glib::spawn_future_local(async move {
             imagecache::write(&dir, &key, &bytes).await;
         });
     }
     let texture = texture?;
-    let mut cache = ctx.backdrops.borrow_mut();
-    if cache.len() >= BACKDROP_CACHE {
-        cache.clear();
-    }
-    cache.insert(id.to_owned(), texture.clone());
+    ctx.backdrops.borrow_mut().put(id, texture.clone());
     Some(texture)
 }
 
@@ -1162,6 +1177,7 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         rows: rows.clone(),
         shown: RefCell::default(),
         cards: RefCell::default(),
+        build: RefCell::default(),
     });
 
     out.connect_clicked(glib::clone!(
@@ -1261,68 +1277,137 @@ struct HomeView {
     rows: gtk::Box,
     shown: RefCell<Option<Rows>>,
     cards: RefCell<Vec<Vec<gtk::Button>>>,
+    build: RefCell<Option<glib::JoinHandle<()>>>,
+}
+
+impl Drop for HomeView {
+    fn drop(&mut self) {
+        if let Some(h) = self.build.borrow_mut().take() {
+            h.abort();
+        }
+    }
+}
+
+/// Cards made between two frames (`PERF-14`).
+const CARDS_PER_FRAME: usize = 4;
+
+/// A card of the home rows, made when its turn comes.
+enum Spec {
+    Landscape(Item),
+    Poster(Item),
+    Search,
+    Library(Item),
+}
+
+impl Spec {
+    fn make(&self, c: &Rc<Ctx>) -> gtk::Button {
+        match self {
+            Spec::Landscape(it) => resume_card(c, it),
+            Spec::Poster(it) => open_item_card(c, it),
+            Spec::Search => search_card(c),
+            Spec::Library(it) => library_card(c, it),
+        }
+    }
 }
 
 impl HomeView {
-    /// Draws the rows. The focus stays on the same place in the same row when it was in them
-    /// (`PERF-9`); otherwise it goes to the first card.
-    fn show(&self, c: &Rc<Ctx>, data: &Rows) {
-        let focus = self
-            .rows
-            .root()
-            .and_downcast::<gtk::Window>()
-            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
-        let keep = focus.and_then(|f| {
-            self.cards.borrow().iter().enumerate().find_map(|(r, row)| {
-                row.iter()
-                    .position(|b| b.upcast_ref::<gtk::Widget>() == &f)
-                    .map(|i| (r, i))
-            })
-        });
-        while let Some(child) = self.rows.first_child() {
-            self.rows.remove(&child);
+    /// Draws the rows a few cards at a time, with a frame between (`PERF-14`). The first
+    /// time they go straight on screen and the focus takes the first card as it appears; a
+    /// refresh is built off screen and swapped in, the focus staying on the same place in
+    /// the same row when it was in them (`PERF-9`).
+    fn show(self: &Rc<Self>, c: &Rc<Ctx>, data: &Rows) {
+        if let Some(h) = self.build.borrow_mut().take() {
+            h.abort();
         }
-        let mut cards: Vec<Vec<gtk::Button>> = Vec::new();
-        let mut add = |title: &str, row_cards: Vec<gtk::Button>| {
-            self.rows.append(&row(title, &row_cards));
-            cards.push(row_cards);
-        };
+        let first = self.cards.borrow().is_empty();
+        *self.shown.borrow_mut() = Some(data.clone());
+        let mut plan: Vec<(&'static str, Vec<Spec>)> = Vec::new();
+        let list = |items: &[Item], f: fn(Item) -> Spec| items.iter().cloned().map(f).collect();
         if !data.resume.is_empty() {
-            add(
-                "Continue Watching",
-                data.resume.iter().map(|it| resume_card(c, it)).collect(),
-            );
+            plan.push(("Continue Watching", list(&data.resume, Spec::Landscape)));
         }
         if !data.next_up.is_empty() {
-            add(
-                "Next Up",
-                data.next_up.iter().map(|it| resume_card(c, it)).collect(),
-            );
+            plan.push(("Next Up", list(&data.next_up, Spec::Landscape)));
         }
         if !data.latest.is_empty() {
-            add(
-                "Recently Added",
-                data.latest.iter().map(|it| open_item_card(c, it)).collect(),
-            );
+            plan.push(("Recently Added", list(&data.latest, Spec::Poster)));
         }
-        let mut libs = vec![search_card(c)];
-        libs.extend(data.views.iter().map(|v| library_card(c, v)));
-        add("Libraries", libs);
-        let target = keep
-            .and_then(|(r, i)| cards.get(r).and_then(|row| row.get(i)))
-            .or_else(|| cards.first().and_then(|row| row.first()))
-            .cloned();
-        *self.cards.borrow_mut() = cards;
-        *self.shown.borrow_mut() = Some(data.clone());
-        if let Some(t) = target {
-            focus_later(&t);
-        }
+        let mut libs = vec![Spec::Search];
+        libs.extend(data.views.iter().cloned().map(Spec::Library));
+        plan.push(("Libraries", libs));
+        let (view, c) = (self.clone(), c.clone());
+        let handle = glib::spawn_future_local(async move {
+            let target = if first {
+                while let Some(child) = view.rows.first_child() {
+                    view.rows.remove(&child);
+                }
+                view.rows.clone()
+            } else {
+                gtk::Box::new(gtk::Orientation::Vertical, 0)
+            };
+            let mut built: Vec<Vec<gtk::Button>> = Vec::new();
+            let mut focused = false;
+            for (title, specs) in plan {
+                let (r, strip, scroller) = row_shell(title);
+                target.append(&r);
+                built.push(Vec::new());
+                for chunk in specs.chunks(CARDS_PER_FRAME) {
+                    for spec in chunk {
+                        let card = spec.make(&c);
+                        strip.append(&card);
+                        watch_card(&scroller, &strip, &card);
+                        if first && !focused {
+                            focused = true;
+                            focus_later(&card);
+                        }
+                        if let Some(last) = built.last_mut() {
+                            last.push(card);
+                        }
+                    }
+                    if first {
+                        *view.cards.borrow_mut() = built.clone();
+                    }
+                    between_frames().await;
+                }
+            }
+            if first {
+                return;
+            }
+            let focus = view
+                .rows
+                .root()
+                .and_downcast::<gtk::Window>()
+                .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+            let keep = focus.and_then(|f| {
+                view.cards.borrow().iter().enumerate().find_map(|(r, row)| {
+                    row.iter()
+                        .position(|b| b.upcast_ref::<gtk::Widget>() == &f)
+                        .map(|i| (r, i))
+                })
+            });
+            while let Some(child) = view.rows.first_child() {
+                view.rows.remove(&child);
+            }
+            while let Some(child) = target.first_child() {
+                target.remove(&child);
+                view.rows.append(&child);
+            }
+            let to = keep
+                .and_then(|(r, i)| built.get(r).and_then(|row| row.get(i)))
+                .or_else(|| built.first().and_then(|row| row.first()))
+                .cloned();
+            *view.cards.borrow_mut() = built;
+            if let Some(t) = to {
+                focus_later(&t);
+            }
+        });
+        *self.build.borrow_mut() = Some(handle);
     }
 }
 
 /// Asks the server for every row, and the session check, at once (`PERF-8`); a refresh that
 /// changes nothing leaves the screen alone (`PERF-9`).
-async fn refresh_home(c: &Rc<Ctx>, view: &HomeView, fb: &Feedback) {
+async fn refresh_home(c: &Rc<Ctx>, view: &Rc<HomeView>, fb: &Feedback) {
     let Some(session) = c.server.session.clone() else {
         return;
     };

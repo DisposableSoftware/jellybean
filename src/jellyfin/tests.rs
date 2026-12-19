@@ -441,7 +441,7 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
     )]);
     let c = Client::new("d");
     assert_eq!(
-        &run(c.poster(&s.address, "TOK", "a1", "t1")).unwrap()[..],
+        &run(c.poster(&s.address, "TOK", "a1", "t1", 400)).unwrap()[..],
         b"PNGBYTES"
     );
     let gone = fake(&[("GET /UserViews", &[(401, "")])]);
@@ -450,7 +450,7 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
         Err(Error::Unauthorized)
     );
     assert_eq!(
-        run(c.poster(&closed_port(), "TOK", "a1", "t1")),
+        run(c.poster(&closed_port(), "TOK", "a1", "t1", 400)),
         Err(Error::Unreachable)
     );
     assert_eq!(
