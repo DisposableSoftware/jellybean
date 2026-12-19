@@ -61,7 +61,12 @@ impl Client {
 
     /// `ACCT-16`: requests time out after `seconds`.
     pub fn with_timeout(device_id: &str, seconds: u32) -> Self {
-        let session = soup::Session::new();
+        // libsoup allows 2 connections to a host by default, so the home rows and four posters
+        // would queue behind each other (`PERF-8`).
+        let session = soup::Session::builder()
+            .max_conns_per_host(8)
+            .max_conns(16)
+            .build();
         session.set_timeout(seconds);
         session.set_idle_timeout(seconds);
         Self {
@@ -275,17 +280,52 @@ impl Client {
         Ok(parse_items(&v))
     }
 
-    /// `GET /Items` (`BRW-2`): the first `LIBRARY_LIMIT` items of a library, by name, and
-    /// whether there are more.
+    /// `GET /Shows/NextUp` (`PERF-10`): the next episode of each series being watched.
+    pub async fn next_up(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Shows/NextUp?userId={}&limit=20&fields=Overview",
+            escape(user_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Items/Latest` (`PERF-10`): what was added lately.
+    pub async fn latest(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = format!(
+            "/Items/Latest?userId={}&limit=20&fields=Overview",
+            escape(user_id)
+        );
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(parse_items(&v))
+    }
+
+    /// `GET /Items` (`BRW-2`, `PERF-5`): one page of a library, by name, and the number of
+    /// items the library has.
     pub async fn library(
         &self,
         address: &str,
         token: &str,
         user_id: &str,
         parent_id: &str,
-    ) -> Result<(Vec<Item>, bool), Error> {
+        start: u64,
+    ) -> Result<(Vec<Item>, u64), Error> {
         let path = format!(
-            "/Items?userId={}&parentId={}&recursive=true&includeItemTypes=Movie,Series,BoxSet&sortBy=SortName&limit={LIBRARY_LIMIT}&fields=Overview",
+            "/Items?userId={}&parentId={}&recursive=true&includeItemTypes=Movie,Series,BoxSet&sortBy=SortName&startIndex={start}&limit={LIBRARY_PAGE}&fields=Overview",
             escape(user_id),
             escape(parent_id)
         );
@@ -293,14 +333,22 @@ impl Client {
             .request("GET", address, &path, Some(token), None)
             .await?;
         let total = v["TotalRecordCount"].as_u64().unwrap_or(0);
-        let items = parse_items(&v);
-        let more = total > items.len() as u64;
-        Ok((items, more))
+        Ok((parse_items(&v), total))
     }
 
-    /// `GET /Items/{id}/Images/Primary` (`BRW-3`).
-    pub async fn poster(&self, address: &str, token: &str, id: &str) -> Result<glib::Bytes, Error> {
-        let path = format!("/Items/{}/Images/Primary?maxWidth=400", escape(id));
+    /// `GET /Items/{id}/Images/Primary` (`BRW-3`, `PERF-2`).
+    pub async fn poster(
+        &self,
+        address: &str,
+        token: &str,
+        id: &str,
+        tag: &str,
+    ) -> Result<glib::Bytes, Error> {
+        let path = format!(
+            "/Items/{}/Images/Primary?maxWidth={POSTER_WIDTH}&tag={}",
+            escape(id),
+            escape(tag)
+        );
         self.send("GET", address, &path, Some(token), None).await
     }
 
@@ -319,8 +367,11 @@ impl Client {
     }
 }
 
-/// The most items a library screen loads (`BRW-2`).
-pub const LIBRARY_LIMIT: u64 = 200;
+/// Items per library request (`PERF-5`).
+pub const LIBRARY_PAGE: u64 = 100;
+
+/// The width asked for when fetching a poster (`BRW-3`).
+pub const POSTER_WIDTH: u32 = 400;
 
 fn escape(s: &str) -> String {
     glib::Uri::escape_string(s, None, false).to_string()
@@ -334,13 +385,39 @@ pub struct Item {
     pub year: Option<i64>,
     pub overview: String,
     pub minutes: Option<i64>,
-    pub has_poster: bool,
+    /// The image tag of the primary image, when the item has one (`PERF-2`).
+    pub poster_tag: Option<String>,
     pub is_folder: bool,
 }
 
-fn parse_items(v: &Value) -> Vec<Item> {
+impl Item {
+    /// The item as the server writes it, for the home cache (`PERF-9`); `parse_items` reads
+    /// it back.
+    pub fn to_json(&self) -> Value {
+        let mut v = json!({
+            "Id": self.id,
+            "Name": self.name,
+            "Overview": self.overview,
+            "IsFolder": self.is_folder,
+        });
+        if let Some(y) = self.year {
+            v["ProductionYear"] = json!(y);
+        }
+        if let Some(m) = self.minutes {
+            v["RunTimeTicks"] = json!(m * 600_000_000);
+        }
+        if let Some(t) = &self.poster_tag {
+            v["ImageTags"] = json!({ "Primary": t });
+        }
+        v
+    }
+}
+
+/// Items from `{"Items": [...]}`, or from a bare list as `GET /Items/Latest` sends.
+pub fn parse_items(v: &Value) -> Vec<Item> {
     v["Items"]
         .as_array()
+        .or(v.as_array())
         .map(|a| {
             a.iter()
                 .filter_map(|i| {
@@ -350,7 +427,7 @@ fn parse_items(v: &Value) -> Vec<Item> {
                         year: i["ProductionYear"].as_i64(),
                         overview: i["Overview"].as_str().unwrap_or_default().to_owned(),
                         minutes: i["RunTimeTicks"].as_i64().map(|t| t / 600_000_000),
-                        has_poster: i["ImageTags"]["Primary"].as_str().is_some(),
+                        poster_tag: i["ImageTags"]["Primary"].as_str().map(str::to_owned),
                         is_folder: i["IsFolder"].as_bool().unwrap_or(false),
                     })
                 })

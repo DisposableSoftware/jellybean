@@ -100,6 +100,10 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {"Items": [], "TotalRecordCount": 0})
             else:
                 self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])], "TotalRecordCount": 4})
+        elif p == "/Shows/NextUp":
+            self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[4:7], 4)], "TotalRecordCount": 3})
+        elif p == "/Items/Latest":
+            self.reply(200, [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[8:14], 8)])
         elif p == "/Items":
             if os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)

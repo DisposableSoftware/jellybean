@@ -36,7 +36,7 @@ keys "secret"; keys -k Return
 sleep 4
 shot "$OUT/browse-1-home.png"
 check "Continue Watching and the libraries were asked for (BRW-1)" 2 "$(grep -cE 'GET /(UserItems/Resume|UserViews)\?userId=U1' "$FAKE/log")"
-check "posters were fetched with the token (BRW-3)" yes "$(grep -E 'GET /Items/t[0-9]+/Images/Primary\?maxWidth=400 .*Token="TOK"' "$FAKE/log" | head -1 | grep -q . && echo yes)"
+check "posters were fetched with the token (BRW-3)" yes "$(grep -E 'GET /Items/t[0-9]+/Images/Primary\?maxWidth=400&tag=tag .*Token="TOK"' "$FAKE/log" | head -1 | grep -q . && echo yes)"
 
 keys -k Right; keys -k Right
 shot "$OUT/browse-2-focus.png"
@@ -46,16 +46,16 @@ keys -k Return; sleep 0.5
 shot "$OUT/browse-4-play.png"
 keys -k Escape; sleep 0.8
 
-keys -k Down; sleep 0.4
+keys -k Down; keys -k Down; keys -k Down; sleep 0.4
 keys -k Return; sleep 3
 shot "$OUT/browse-5-library.png"
-check "the library was asked for sorted, limited (BRW-2)" yes "$(grep -E 'GET /Items\?userId=U1&parentId=lib0&recursive=true.*sortBy=SortName&limit=200' "$FAKE/log" | head -1 | grep -q . && echo yes)"
+check "the library was asked for sorted, in pages (BRW-2)" yes "$(grep -E 'GET /Items\?userId=U1&parentId=lib0&recursive=true.*sortBy=SortName&startIndex=0&limit=100' "$FAKE/log" | head -1 | grep -q . && echo yes)"
 keys -k Down; keys -k Right
 shot "$OUT/browse-6-library-focus.png"
 keys -k Escape; sleep 0.8
 
 touch "$FAKE/fail-items"
-keys -k Down; keys -k Return; sleep 2
+keys -k Down; keys -k Down; keys -k Down; keys -k Return; sleep 2
 shot "$OUT/browse-7-error.png"
 keys -k Escape; sleep 0.5
 

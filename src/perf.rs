@@ -105,6 +105,11 @@ pub fn attach(window: &gtk::ApplicationWindow) {
         glib::Propagation::Proceed
     });
     window.add_controller(keys);
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.last_tick = Instant::now();
+        }
+    });
     glib::timeout_add_local(TICK, || {
         STATE.with(|s| {
             if let Some(st) = s.borrow_mut().as_mut() {

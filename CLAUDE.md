@@ -58,7 +58,9 @@ scripts/manual/self-update.sh  the real AppImage updates itself from a fake rele
 src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
 scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers from the fake server  PERF
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 LOOK-10 LOOK-11
-src/browse.rs      home, library and title screens, cards and poster workers           BRW-1 to BRW-6
+src/browse.rs      home, library (virtual grid, pages) and title screens, cards, poster jobs   BRW-1 to BRW-6 PERF-4 to PERF-6 PERF-8 to PERF-10
+src/imagecache.rs  the poster cache on disk and the last decoded posters in memory   PERF-2 PERF-3 PERF-4
+src/homecache.rs   the last home rows on disk                                  PERF-9
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests

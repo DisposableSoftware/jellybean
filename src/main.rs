@@ -6,6 +6,8 @@ mod browse;
 mod cli;
 mod config;
 mod discovery;
+mod homecache;
+mod imagecache;
 mod jellyfin;
 mod keys;
 #[cfg(test)]

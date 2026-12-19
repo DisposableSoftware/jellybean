@@ -44,12 +44,21 @@ say home_time_to_content_ms $(($(ev home_content) - $(ev home_open)))
 say home_click_to_content_ms $(($(ev home_content) - $(ev server_list)))
 sleep 3
 
-keys -k Down; keys -k Return
+keys -k Down; keys -k Down; keys -k Down; keys -k Return
 wait_ev library_content
 say library_open_ms $(($(ev library_content) - $(ev library_open)))
 sleep 4
 say library_first_visit_posters_requested "$(posters)"
 MOVES=${PERF_MOVES:-40}
+DEEP=${PERF_DEEP:-300}
+L1=$(wc -l <"$LOGF")
+keys -k Down
+if [ "$(active .class)" = "$APP" ]; then
+  wtype -d 25 -k Shift_L $(for _ in $(seq "$DEEP"); do printf -- "-k Down "; done)
+fi
+sleep 4
+say deep_scroll_pages_loaded "$(tail -n +"$L1" "$LOGF" | awk '$2=="library_page"{n=$3} END{print n+0}')"
+say deep_scroll_cards_made "$(grep -c card_made "$LOGF")"
 L0=$(wc -l <"$LOGF")
 for _ in $(seq "$MOVES"); do keys -k Down; done
 for _ in $(seq 5); do keys -k Right; done
@@ -63,13 +72,22 @@ tail -n +"$L0" "$LOGF" | awk '$2=="sample"{split($4,a,"="); if(a[2]>m)m=a[2]} EN
 
 P1=$(posters)
 keys -k Escape; sleep 1
-keys -k Down; keys -k Return
+keys -k Down; keys -k Down; keys -k Down; keys -k Return
 wait_ev library_content 2
 say library_second_open_ms $(($(ev library_content 2) - $(ev library_open 2)))
 sleep 4
 say library_second_visit_posters_requested $(($(posters) - P1))
+say grid_widgets_for_5000_items "$(awk '$2=="grid_children"{print $3; exit}' "$LOGF")"
 
+keys -k Escape; sleep 1
+keys -k Escape; sleep 1
+keys -k Return
+wait_ev home_content 2
+say home_second_visit_cached_ms $(($(ev home_cached) - $(ev home_open 2)))
+say home_second_visit_fresh_ms $(($(ev home_content 2) - $(ev home_open 2)))
+
+grep sample "$LOGF" | head -1 | awk '{split($3,a,"="); print "PERF rss_at_start_mb " int(a[2]/1024)}'
 grep sample "$LOGF" | awk '{split($3,a,"="); if(a[2]>m)m=a[2]} END{print "PERF rss_max_mb " int(m/1024)}'
-grep sample "$LOGF" | awk '{split($4,a,"="); if(a[2]>m)m=a[2]} END{print "PERF stall_max_ms " m+0}'
+grep sample "$LOGF" | tail -n +2 | awk '{split($4,a,"="); if(a[2]>m)m=a[2]} END{print "PERF stall_max_ms_after_start " m+0}'
 [ -n "${OUT:-}" ] && cp "$LOGF" "$OUT/perf.log"
 [ "$FAILS" = 0 ]

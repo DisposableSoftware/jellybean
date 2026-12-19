@@ -403,15 +403,15 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
             year: Some(1979),
             overview: "In space.".into(),
             minutes: Some(119),
-            has_poster: true,
+            poster_tag: Some("t1".into()),
             is_folder: false
         }
     );
-    assert!(!views[1].has_poster && views[1].is_folder && views[1].year.is_none());
+    assert!(views[1].poster_tag.is_none() && views[1].is_folder && views[1].year.is_none());
     assert_eq!(run(c.resume(&s.address, "TOK", "u 1")).unwrap().len(), 2);
-    let (items, more) = run(c.library(&s.address, "TOK", "u 1", "p1")).unwrap();
+    let (items, total) = run(c.library(&s.address, "TOK", "u 1", "p1", 100)).unwrap();
     assert_eq!(items.len(), 2);
-    assert!(more, "250 in the library, 2 loaded");
+    assert_eq!(total, 250, "250 in the library, 2 loaded");
     let reqs = s.reqs.lock().unwrap();
     assert!(
         reqs.iter().all(|r| r.auth.ends_with(", Token=\"TOK\"")),
@@ -425,7 +425,7 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
         "recursive=true",
         "includeItemTypes=Movie,Series,BoxSet",
         "sortBy=SortName",
-        "limit=200",
+        "startIndex=100&limit=100",
     ] {
         assert!(lib.line.contains(part), "{part}: {}", lib.line);
     }
@@ -439,7 +439,7 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
     )]);
     let c = Client::new("d");
     assert_eq!(
-        &run(c.poster(&s.address, "TOK", "a1")).unwrap()[..],
+        &run(c.poster(&s.address, "TOK", "a1", "t1")).unwrap()[..],
         b"PNGBYTES"
     );
     let gone = fake(&[("GET /UserViews", &[(401, "")])]);
@@ -448,11 +448,44 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
         Err(Error::Unauthorized)
     );
     assert_eq!(
-        run(c.poster(&closed_port(), "TOK", "a1")),
+        run(c.poster(&closed_port(), "TOK", "a1", "t1")),
         Err(Error::Unreachable)
     );
     assert_eq!(
         run(c.resume(&closed_port(), "TOK", "u")),
         Err(Error::Unreachable)
+    );
+}
+
+/// `PERF-10`: Next Up answers with `Items`, Latest with a bare list; both ask for 20.
+#[test]
+fn next_up_and_latest_are_read() {
+    let s = fake(&[
+        ("GET /Shows/NextUp?userId=u%201", &[(200, ITEMS)]),
+        (
+            "GET /Items/Latest?userId=u%201",
+            &[(200, r#"[{"Id":"l1","Name":"Newest"},{"Name":"no id"}]"#)],
+        ),
+    ]);
+    let c = Client::new("d");
+    assert_eq!(run(c.next_up(&s.address, "TOK", "u 1")).unwrap().len(), 2);
+    let latest = run(c.latest(&s.address, "TOK", "u 1")).unwrap();
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].name, "Newest");
+    let reqs = s.reqs.lock().unwrap();
+    assert!(reqs.iter().all(|r| r.line.contains("limit=20")));
+}
+
+/// `PERF-2`: the image tag goes with the poster request.
+#[test]
+fn a_poster_request_carries_the_image_tag() {
+    let s = fake(&[("GET /Items/a1/Images/Primary", &[(200, "PNG")])]);
+    let c = Client::new("d");
+    run(c.poster(&s.address, "TOK", "a1", "9f 3")).unwrap();
+    let reqs = s.reqs.lock().unwrap();
+    assert!(
+        reqs[0].line.contains("maxWidth=400&tag=9f%203"),
+        "{}",
+        reqs[0].line
     );
 }
