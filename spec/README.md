@@ -10,6 +10,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [window.md](window.md) | `WIN` | Windows and what they show |
 | [keybindings.md](keybindings.md) | `KEY` | Default bindings, user overrides |
 | [appearance.md](appearance.md) | `LOOK` | Styling and display scale |
+| [design.md](design.md) | — | The design brief: scales, roles, focus, motion, screens |
 | [configuration.md](configuration.md) | `CONF` | `config.ini` and `keybindings.ini` |
 | [integration.md](integration.md) | `INT` | XDG/freedesktop, desktop entry, Nix, command line, man page |
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
