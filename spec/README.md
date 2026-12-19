@@ -16,6 +16,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
 | [browse.md](browse.md) | `BRW` | Home, libraries, titles (a first, shallow cut) |
 | [playback.md](playback.md) | `PLAY` | The player: libmpv, audio and subtitles, resume, reporting |
+| [streaming.md](streaming.md) | `STRM` | Start-up time, buffering, reconnecting, bitrate cap, transcodes |
 | [update.md](update.md) | `UPD` | The app updates its own AppImage |
 | [packaging.md](packaging.md) | `PKG` | AppImage, release assets, SteamOS installer, Steam artwork and layout |
 | [roadmap.md](roadmap.md) | — | The order of planned work, which `/implement` follows |
