@@ -128,7 +128,7 @@ pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, St
 pub const RETRIES: u32 = 3;
 pub const RETRY_DELAY: Duration = Duration::from_secs(2);
 /// Waiting with no data for this long counts as a lost connection (`STRM-4`).
-pub const STALL_LIMIT: Duration = Duration::from_secs(30);
+pub const STALL_LIMIT: Duration = Duration::from_secs(20);
 /// A seek that has not landed after this long shows `Buffering` (`STRM-2`).
 pub const SEEK_BUFFERING: Duration = Duration::from_millis(400);
 /// Seek keys closer together than this jump by keyframes, so the video follows (`STRM-5`).
