@@ -56,10 +56,20 @@ fn default_value(cfg: &Config, section: &str, key: &str) -> Option<String> {
         .to_owned(),
         ("updates", "check") => cfg.check_updates.to_string(),
         ("playback", "max_bitrate") => cfg.max_bitrate_mbps.to_string(),
+        ("playback", "audio_language") => or_server(&cfg.audio_language),
+        ("playback", "subtitle_language") => or_server(&cfg.subtitle_language),
+        ("playback", "subtitles") => cfg.subtitles.as_str().to_owned(),
         _ => return None,
     })
 }
-const CONFIG_KEY_COUNT: usize = 5;
+fn or_server(v: &str) -> String {
+    if v.is_empty() {
+        "server".into()
+    } else {
+        v.to_owned()
+    }
+}
+const CONFIG_KEY_COUNT: usize = 8;
 
 fn config_rows() -> Vec<(String, String, String)> {
     table(CONFIGURATION_MD, "config")

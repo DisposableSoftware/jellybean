@@ -17,7 +17,7 @@ fn px(n: f64, s: f64) -> i32 {
 /// Every rule starts with `window.jellybean` (`LOOK-5`), so no other GTK widget is restyled.
 pub fn css(s: f64) -> String {
     let p = |n: f64| px(n, s);
-    format!(
+    let mut out = format!(
         r#"
 @define-color base #1e1e2e;
 @define-color mantle #181825;
@@ -165,7 +165,9 @@ window.jellybean .player-picker button {{ min-width: {pw2}px; }}
         pad = p(48.0),
         pad2 = p(96.0),
         pw2 = p(520.0),
-    )
+    );
+    out.push_str(&crate::settings::css(s));
+    out
 }
 
 /// Dark theme for every window, the app's CSS for the main one, rebuilt when the window's

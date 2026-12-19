@@ -6,6 +6,7 @@ mod browse;
 mod cli;
 mod config;
 mod discovery;
+mod help;
 mod homecache;
 mod imagecache;
 mod jellyfin;
@@ -17,6 +18,7 @@ mod perf;
 mod player;
 mod screens;
 mod self_update;
+mod settings;
 #[cfg(test)]
 mod spec_tests;
 #[cfg(test)]

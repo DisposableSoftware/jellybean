@@ -20,6 +20,24 @@ pub enum Fullscreen {
     Never,
 }
 
+/// `[playback] subtitles` (`CONF-13`, `PLAY-12`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SubtitleMode {
+    Off,
+    Auto,
+    Always,
+}
+
+impl SubtitleMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::Always => "always",
+        }
+    }
+}
+
 pub struct Config {
     /// Default window size in logical px.
     pub width: i32,
@@ -30,6 +48,12 @@ pub struct Config {
     pub fullscreen: Fullscreen,
     /// `[playback] max_bitrate` in Mbps, 0 for no limit (`CONF-10`, `STRM-6`).
     pub max_bitrate_mbps: u32,
+    /// `[playback] audio_language`, empty for the server's choice (`CONF-11`).
+    pub audio_language: String,
+    /// `[playback] subtitle_language`, empty for none preferred (`CONF-12`).
+    pub subtitle_language: String,
+    /// `[playback] subtitles` (`CONF-13`).
+    pub subtitles: SubtitleMode,
     /// Overrides from `keybindings.ini`; see `keys::BINDINGS` for names and defaults.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -42,6 +66,9 @@ impl Default for Config {
             fullscreen: Fullscreen::Auto,
             check_updates: true,
             max_bitrate_mbps: 0,
+            audio_language: String::new(),
+            subtitle_language: String::new(),
+            subtitles: SubtitleMode::Auto,
             keybindings: HashMap::new(),
         }
     }
@@ -94,6 +121,26 @@ impl Config {
         if let Ok(v) = kf.string("playback", "max_bitrate") {
             cfg.max_bitrate_mbps = parse_max_bitrate(&v);
         }
+        if let Ok(v) = kf.string("playback", "audio_language") {
+            cfg.audio_language = parse_language(&v);
+        }
+        if let Ok(v) = kf.string("playback", "subtitle_language") {
+            cfg.subtitle_language = parse_language(&v);
+        }
+        if let Ok(v) = kf.string("playback", "subtitles") {
+            cfg.subtitles = match v.trim() {
+                "off" => SubtitleMode::Off,
+                "auto" => SubtitleMode::Auto,
+                "always" => SubtitleMode::Always,
+                other => {
+                    glib::g_warning!(
+                        "jellybean",
+                        "config.ini: unknown subtitles '{other}', using auto"
+                    );
+                    SubtitleMode::Auto
+                }
+            };
+        }
         cfg
     }
 }
@@ -111,6 +158,124 @@ pub fn parse_max_bitrate(v: &str) -> u32 {
             0
         }
     }
+}
+
+/// `[playback] audio_language` and `subtitle_language`: a language code, or `server` (or
+/// nothing) for the server's choice, which is the empty string here.
+pub fn parse_language(v: &str) -> String {
+    let v = v.trim();
+    if v.eq_ignore_ascii_case("server") {
+        String::new()
+    } else {
+        v.to_owned()
+    }
+}
+
+/// Why `config.ini` can't be written (`SET-6`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Blocked {
+    Symlink,
+    ReadOnly,
+}
+
+impl Blocked {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Symlink => {
+                "config.ini is managed elsewhere (a link), so settings here are read-only"
+            }
+            Self::ReadOnly => "config.ini is read-only, so settings here are read-only",
+        }
+    }
+}
+
+/// Whether `config.ini` in `dir` may be written. A symlink, dangling or not, never may be
+/// (`CONF-3`).
+pub fn writable(dir: &Path) -> Result<(), Blocked> {
+    let path = dir.join("config.ini");
+    match path.symlink_metadata() {
+        Ok(m) if m.file_type().is_symlink() => Err(Blocked::Symlink),
+        Ok(m) if m.permissions().readonly() => Err(Blocked::ReadOnly),
+        _ => Ok(()),
+    }
+}
+
+/// `text` with `[section] key = value` set and every other byte kept (`SET-6`): an active
+/// line of the key is replaced, else its commented-out default, else the key is added to
+/// the end of its section, else the section to the end of the text.
+pub fn set_value(text: &str, section: &str, key: &str, value: &str) -> String {
+    let new_line = format!("{key} = {value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let (mut in_section, mut header, mut last) = (false, None, None);
+    let (mut active, mut commented) = (None, None);
+    for (i, line) in lines.iter().enumerate() {
+        let t = line.trim();
+        if t.starts_with('[') && t.ends_with(']') {
+            in_section = &t[1..t.len() - 1] == section;
+            if in_section && header.is_none() {
+                header = Some(i);
+                last = Some(i);
+            }
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if !t.is_empty() {
+            last = Some(i);
+        }
+        let assigns = |s: &str| {
+            s.strip_prefix(key)
+                .is_some_and(|rest| rest.trim_start().starts_with('='))
+        };
+        if assigns(t) {
+            active.get_or_insert(i);
+        } else if let Some(c) = t.strip_prefix('#')
+            && assigns(c.trim_start())
+        {
+            commented.get_or_insert(i);
+        }
+    }
+    if let Some(i) = active.or(commented) {
+        lines[i] = new_line;
+    } else if let Some(i) = last {
+        lines.insert(i + 1, new_line);
+    } else {
+        if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+            lines.push(String::new());
+        }
+        lines.push(format!("[{section}]"));
+        lines.push(new_line);
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Writes one setting into `config.ini` in `dir` (`SET-6`): refuses a symlink or a read-only
+/// file, and replaces the file atomically. Blocking: run it off the main loop.
+pub fn write_value(dir: &Path, section: &str, key: &str, value: &str) -> Result<(), String> {
+    writable(dir).map_err(|b| b.reason().to_owned())?;
+    let path = dir.join("config.ini");
+    let old = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    let new = set_value(&old, section, key, value);
+    let tmp = dir.join(format!(".config.ini.{}.tmp", std::process::id()));
+    let result = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&tmp, new))
+        .and_then(|()| {
+            if let Ok(m) = path.metadata() {
+                std::fs::set_permissions(&tmp, m.permissions())?;
+            }
+            std::fs::rename(&tmp, &path)
+        });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(|e| e.to_string())
 }
 
 /// The `[keybindings]` group of `keybindings.ini` (`KEY-2`).
@@ -299,5 +464,102 @@ mod tests {
         let cfg = Config::load_from(&blocker.join("jellybean"));
         assert_eq!(cfg.width, Config::default().width);
         std::fs::remove_file(&blocker).unwrap();
+    }
+
+    #[test]
+    fn reads_the_language_and_subtitle_settings() {
+        let d = Config::default();
+        assert_eq!(
+            (d.audio_language.as_str(), d.subtitles),
+            ("", SubtitleMode::Auto)
+        );
+        let kf = glib::KeyFile::new();
+        kf.load_from_data(
+            "[playback]\naudio_language = jpn\nsubtitle_language = Server\nsubtitles = always\n",
+            glib::KeyFileFlags::NONE,
+        )
+        .unwrap();
+        let cfg = Config::from_keyfile(&kf);
+        assert_eq!(cfg.audio_language, "jpn");
+        assert_eq!(cfg.subtitle_language, "", "server means none preferred");
+        assert_eq!(cfg.subtitles, SubtitleMode::Always);
+        kf.load_from_data(
+            "[playback]\nsubtitles = sometimes\n",
+            glib::KeyFileFlags::NONE,
+        )
+        .unwrap();
+        assert_eq!(Config::from_keyfile(&kf).subtitles, SubtitleMode::Auto);
+    }
+
+    #[test]
+    fn a_change_keeps_comments_unknown_keys_and_other_sections() {
+        let text = "# my notes\n[window]\nwidth = 1000 # wide\n\n[playback]\n# my comment\nmax_bitrate = 8\nfancy = yes\n\n[mine]\nx = 1\n";
+        let out = set_value(text, "playback", "max_bitrate", "20");
+        assert_eq!(
+            out,
+            "# my notes\n[window]\nwidth = 1000 # wide\n\n[playback]\n# my comment\nmax_bitrate = 20\nfancy = yes\n\n[mine]\nx = 1\n"
+        );
+        let out = set_value(text, "playback", "subtitles", "off");
+        assert!(
+            out.contains("fancy = yes\nsubtitles = off\n\n[mine]"),
+            "{out}"
+        );
+        let out = set_value(text, "updates", "check", "false");
+        assert!(
+            out.ends_with("x = 1\n\n[updates]\ncheck = false\n"),
+            "{out}"
+        );
+        assert!(out.contains("# my notes\n") && out.contains("width = 1000 # wide"));
+    }
+
+    #[test]
+    fn a_commented_default_is_replaced_by_the_active_line() {
+        let created = commented(CONFIG_EXAMPLE);
+        let out = set_value(&created, "playback", "max_bitrate", "4");
+        assert!(out.contains("\nmax_bitrate = 4\n"));
+        assert!(!out.contains("# max_bitrate = 0"));
+        assert!(
+            out.contains("# width = 1280"),
+            "other defaults stay commented"
+        );
+        let kf = glib::KeyFile::new();
+        kf.load_from_data(&out, glib::KeyFileFlags::NONE).unwrap();
+        assert_eq!(Config::from_keyfile(&kf).max_bitrate_mbps, 4);
+    }
+
+    #[test]
+    fn writes_the_file_and_refuses_symlinks() {
+        let dir = temp("write");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.ini");
+        std::fs::write(&path, "# keep me\n[playback]\nmystery = 1\n").unwrap();
+        write_value(&dir, "playback", "max_bitrate", "10").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# keep me\n[playback]\nmystery = 1\nmax_bitrate = 10\n"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no temp file left"
+        );
+
+        let target = dir.join("target.ini");
+        std::fs::write(&target, "[window]\nwidth=1\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(writable(&dir), Err(Blocked::Symlink));
+        assert!(write_value(&dir, "window", "width", "5").is_err());
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "[window]\nwidth=1\n"
+        );
+
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(dir.join("missing.ini"), &path).unwrap();
+        assert_eq!(writable(&dir), Err(Blocked::Symlink), "dangling too");
+        assert!(write_value(&dir, "window", "width", "5").is_err());
+        assert!(!dir.join("missing.ini").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

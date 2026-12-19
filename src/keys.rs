@@ -31,6 +31,12 @@ pub const BINDINGS: &[Binding] = &[
         &["Escape", "BackSpace", "0x100810ae"],
     ),
     ("menu", "win.menu", "Menu", &["F10", "MenuKB"]),
+    (
+        "show-help",
+        "win.show-help",
+        "Keyboard shortcuts",
+        &["question"],
+    ),
     ("options", "win.options", "Options", &["o", "0x100811b6"]),
     (
         "play-pause",
@@ -120,6 +126,32 @@ pub fn label(name: &str) -> Option<String> {
     }
     let (key, mods) = gtk::accelerator_parse(&first)?;
     Some(gtk::accelerator_get_label(key, mods).to_string())
+}
+
+/// Every binding as (name, description, keys now), the live table with the user's
+/// overrides applied (`WIN-5`).
+pub fn live() -> Vec<(&'static str, &'static str, Vec<String>)> {
+    resolve(&config::get().keybindings)
+        .into_iter()
+        .map(|((name, _, description, _), accels)| (*name, *description, accels))
+        .collect()
+}
+
+/// A key as a short label: "Enter", "Ctrl+N". A remote's key with no GDK name (`KEY-4`)
+/// gets the name of the remote button.
+pub fn accel_label(accel: &str) -> String {
+    if let Some(hex) = accel.strip_prefix("0x") {
+        return match hex {
+            "10081160" => "Remote Select".into(),
+            "100810ae" => "Remote Exit".into(),
+            "100811b6" => "Remote Options".into(),
+            other => format!("Key 0x{other}"),
+        };
+    }
+    match gtk::accelerator_parse(accel) {
+        Some((key, mods)) => gtk::accelerator_get_label(key, mods).to_string(),
+        None => accel.to_owned(),
+    }
 }
 
 /// A key a text field types or edits with (`KEY-12`): a printable character with or

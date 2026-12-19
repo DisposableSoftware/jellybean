@@ -1110,9 +1110,12 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         .css_classes(["focus-room"])
         .build();
     let out = gtk::Button::with_label("Sign out");
+    let settings_button = gtk::Button::with_label("Settings");
     let servers = gtk::Button::with_label("Servers");
     bottom.append(&out);
     bottom.append(&servers);
+    bottom.append(&settings_button);
+    nav.set_server(server);
     bottom.append(
         &gtk::Label::builder()
             .label(format!("{}  ·  {user}", server.name))
@@ -1137,8 +1140,13 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         &over_art(&hw.art, "scrim", &main),
         HINTS.to_vec(),
         Vec::new(),
-        None,
+        Some(crate::settings::home_options(nav)),
     );
+    settings_button.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| crate::settings::open(&nav)
+    ));
     let ctx = Ctx::new(nav, server);
     let hero = Rc::new(Hero {
         ctx: Rc::downgrade(&ctx),

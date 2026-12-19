@@ -1,6 +1,7 @@
 //! Audio and subtitle tracks (`PLAY-6`): their names, the way Jellyfin's stream indexes
 //! map to libmpv's track ids, and what is chosen first.
 
+use crate::config::SubtitleMode;
 use crate::jellyfin::{PlayInfo, Stream, StreamKind};
 
 pub fn language_name(code: &str) -> String {
@@ -111,9 +112,72 @@ pub fn mpv_subtitle_id(info: &PlayInfo, index: i64) -> Option<i64> {
         .map(|p| p as i64 + 1)
 }
 
-/// What plays at first: the server's default audio (else the file's default, else the first
-/// track), and its default subtitles, or none.
+/// What the user wants chosen first (`PLAY-12`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Prefs {
+    pub audio_language: String,
+    pub subtitle_language: String,
+    pub subtitles: SubtitleMode,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            audio_language: String::new(),
+            subtitle_language: String::new(),
+            subtitles: SubtitleMode::Auto,
+        }
+    }
+}
+
+/// `en` and `eng` are the same language.
+fn same_language(a: &str, b: &str) -> bool {
+    !a.is_empty() && !b.is_empty() && language_name(a) == language_name(b)
+}
+
+fn first_in_language(streams: &[Stream], kind: StreamKind, language: &str) -> Option<i64> {
+    let tracks = in_mpv_order(streams, kind);
+    tracks
+        .iter()
+        .find(|s| same_language(&s.language, language) && s.is_default)
+        .or_else(|| tracks.iter().find(|s| same_language(&s.language, language)))
+        .map(|s| s.index)
+}
+
+/// What plays at first, with the user's preferences in front of the server's default
+/// (`PLAY-12`).
 pub fn first_choice(info: &PlayInfo) -> (Option<i64>, Option<i64>) {
+    first_choice_with(info, &crate::settings::track_prefs())
+}
+
+pub fn first_choice_with(info: &PlayInfo, prefs: &Prefs) -> (Option<i64>, Option<i64>) {
+    let (server_audio, server_subtitle) = server_choice(info);
+    let audio =
+        first_in_language(&info.streams, StreamKind::Audio, &prefs.audio_language).or(server_audio);
+    let wanted = |streams: &[Stream]| {
+        first_in_language(streams, StreamKind::Subtitle, &prefs.subtitle_language)
+    };
+    let subtitle = match prefs.subtitles {
+        SubtitleMode::Off => None,
+        SubtitleMode::Always => wanted(&info.streams).or(server_subtitle),
+        SubtitleMode::Auto => server_subtitle.or_else(|| {
+            let heard = audio
+                .and_then(|i| info.streams.iter().find(|s| s.index == i))
+                .map(|s| s.language.as_str())
+                .unwrap_or_default();
+            if same_language(heard, &prefs.subtitle_language) {
+                None
+            } else {
+                wanted(&info.streams)
+            }
+        }),
+    };
+    (audio, subtitle)
+}
+
+/// The server's first choice: its default audio (else the file's default, else the first
+/// track), and its default subtitles, or none.
+fn server_choice(info: &PlayInfo) -> (Option<i64>, Option<i64>) {
     let audio = info
         .default_audio
         .filter(|i| mpv_id(&info.streams, StreamKind::Audio, *i).is_some())
@@ -240,20 +304,93 @@ mod tests {
             stream(3, StreamKind::Subtitle, "eng", "subrip"),
         ];
         assert_eq!(
-            first_choice(&info(streams.clone(), Some(2), Some(3))),
+            first_choice_with(&info(streams.clone(), Some(2), Some(3)), &Prefs::default()),
             (Some(2), Some(3))
         );
         assert_eq!(
-            first_choice(&info(streams.clone(), None, None)),
+            first_choice_with(&info(streams.clone(), None, None), &Prefs::default()),
             (Some(1), None)
         );
         a2.is_default = true;
         let s2 = vec![streams[0].clone(), a2, streams[2].clone()];
-        assert_eq!(first_choice(&info(s2, None, None)), (Some(2), None));
         assert_eq!(
-            first_choice(&info(streams, Some(99), Some(98))),
+            first_choice_with(&info(s2, None, None), &Prefs::default()),
+            (Some(2), None)
+        );
+        assert_eq!(
+            first_choice_with(&info(streams, Some(99), Some(98)), &Prefs::default()),
             (Some(1), None),
             "an index that is not a track falls back"
+        );
+    }
+
+    #[test]
+    fn language_preferences_come_before_the_servers_default() {
+        let streams = vec![
+            stream(1, StreamKind::Audio, "eng", "aac"),
+            stream(2, StreamKind::Audio, "jpn", "aac"),
+            stream(3, StreamKind::Subtitle, "eng", "subrip"),
+            stream(4, StreamKind::Subtitle, "fra", "subrip"),
+        ];
+        let i = info(streams.clone(), Some(1), None);
+        let prefs = |a: &str, s: &str, m| Prefs {
+            audio_language: a.into(),
+            subtitle_language: s.into(),
+            subtitles: m,
+        };
+        let auto = SubtitleMode::Auto;
+        assert_eq!(
+            first_choice_with(&i, &Prefs::default()),
+            (Some(1), None),
+            "nothing set"
+        );
+        assert_eq!(
+            first_choice_with(&i, &prefs("ja", "", auto)).0,
+            Some(2),
+            "ja is jpn"
+        );
+        assert_eq!(
+            first_choice_with(&i, &prefs("deu", "", auto)).0,
+            Some(1),
+            "none: the server's"
+        );
+        assert_eq!(
+            first_choice_with(&i, &prefs("jpn", "eng", auto)),
+            (Some(2), Some(3)),
+            "auto: foreign audio gets subtitles"
+        );
+        assert_eq!(
+            first_choice_with(&i, &prefs("eng", "eng", auto)),
+            (Some(1), None),
+            "auto: audio already in the language"
+        );
+        assert_eq!(
+            first_choice_with(&i, &prefs("eng", "fre", SubtitleMode::Always)),
+            (Some(1), Some(4))
+        );
+        let served = info(streams, Some(1), Some(3));
+        assert_eq!(first_choice_with(&served, &prefs("", "", auto)).1, Some(3));
+        assert_eq!(
+            first_choice_with(&served, &prefs("", "fra", auto)).1,
+            Some(3),
+            "auto keeps the server's"
+        );
+        assert_eq!(
+            first_choice_with(&served, &prefs("", "fra", SubtitleMode::Always)).1,
+            Some(4)
+        );
+        assert_eq!(
+            first_choice_with(&served, &prefs("", "", SubtitleMode::Always)).1,
+            Some(3)
+        );
+        assert_eq!(
+            first_choice_with(&served, &prefs("", "fra", SubtitleMode::Off)).1,
+            None
+        );
+        assert_eq!(
+            first_choice_with(&served, &prefs("", "zzz", SubtitleMode::Always)).1,
+            Some(3),
+            "no such track"
         );
     }
 }

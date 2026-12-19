@@ -47,6 +47,11 @@ thread_local! {
     static CURRENT: RefCell<Option<Rc<Player>>> = const { RefCell::new(None) };
 }
 
+/// Whether a player screen is open: `menu` and `show-help` leave it alone (`PLAY-11`).
+pub fn is_open() -> bool {
+    CURRENT.with(|c| c.borrow().is_some())
+}
+
 /// Sends a key's action to the player on screen. False when no player is open, or when the
 /// player leaves the key to its usual job (`accept` on a button, `back` out of the
 /// screen), so the other keys do nothing elsewhere (`KEY-8`).
@@ -728,7 +733,7 @@ impl Player {
         let item_id = self.item.borrow().id.clone();
         let mut req = PlaybackRequest {
             start_ticks: (start_seconds * TICKS) as i64,
-            max_bitrate: max_bitrate_bps(crate::config::get().max_bitrate_mbps),
+            max_bitrate: max_bitrate_bps(crate::settings::live().max_bitrate_mbps),
             audio: keep_tracks.then(|| self.audio.get()).flatten(),
             subtitle: keep_tracks.then(|| self.subtitle.get()),
             transcode: keep_tracks && self.transcoding.get(),

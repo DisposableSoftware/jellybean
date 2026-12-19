@@ -88,6 +88,7 @@ pub struct Nav {
     window: glib::WeakRef<gtk::ApplicationWindow>,
     pages: RefCell<Vec<Page>>,
     next_name: Cell<u32>,
+    server: RefCell<Option<Server>>,
 }
 
 impl Nav {
@@ -116,6 +117,7 @@ impl Nav {
             window: window.downgrade(),
             pages: RefCell::new(Vec::new()),
             next_name: Cell::new(0),
+            server: RefCell::new(None),
         });
         let weak = Rc::downgrade(&nav);
         let marked: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None);
@@ -126,6 +128,23 @@ impl Nav {
             }
         });
         nav
+    }
+
+    /// The server whose home screen is open, for `Sign out` in settings (`SET-8`).
+    pub fn server(&self) -> Option<Server> {
+        self.server.borrow().clone()
+    }
+
+    pub fn set_server(&self, server: &Server) {
+        *self.server.borrow_mut() = Some(server.clone());
+    }
+
+    /// The widget name of the screen on top.
+    pub fn top_name(&self) -> Option<String> {
+        self.pages
+            .borrow()
+            .last()
+            .map(|p| p.widget.widget_name().to_string())
     }
 
     pub fn window(&self) -> Option<gtk::ApplicationWindow> {
@@ -273,6 +292,7 @@ impl Nav {
 
     /// Drops every screen and shows the server list.
     pub fn show_list(self: &Rc<Self>) {
+        *self.server.borrow_mut() = None;
         while !self.pages.borrow().is_empty() {
             self.pop_one();
         }
@@ -920,7 +940,7 @@ pub fn update_row_text(state: &State, current: &str) -> (String, Option<String>)
 }
 
 /// The row above the servers: a line, and a button when there is something to do.
-fn update_row(nav: &Rc<Nav>) -> gtk::Box {
+pub(crate) fn update_row(nav: &Rc<Nav>) -> gtk::Box {
     let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
     let line = note("");
     let button = text_button("");

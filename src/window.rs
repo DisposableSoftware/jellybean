@@ -1,7 +1,7 @@
 use crate::config::Fullscreen;
 use crate::player::{self, Action};
 use crate::screens::{self, Nav};
-use crate::{config, keys, theme};
+use crate::{config, help, keys, settings, theme};
 use gtk::{gio, glib, prelude::*};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -49,7 +49,25 @@ pub fn open(app: &gtk::Application) {
     if should_fullscreen(cfg.fullscreen, &|k| std::env::var(k).ok()) {
         window.fullscreen();
     }
-    add_input_actions(&window, on_back, on_options);
+    let on_menu: Rc<dyn Fn()> = Rc::new({
+        let nav = nav.clone();
+        move || {
+            let current = nav.borrow().clone();
+            if let Some(nav) = current {
+                settings::open(&nav);
+            }
+        }
+    });
+    let on_help: Rc<dyn Fn()> = Rc::new({
+        let nav = nav.clone();
+        move || {
+            let current = nav.borrow().clone();
+            if let Some(nav) = current {
+                help::open(&nav);
+            }
+        }
+    });
+    add_input_actions(&window, on_back, on_options, on_menu, on_help);
     window.add_controller(keys::controller());
     window.present();
     crate::perf::attach(&window);
@@ -89,6 +107,8 @@ pub fn add_input_actions(
     window: &gtk::ApplicationWindow,
     on_back: Rc<dyn Fn()>,
     on_options: Rc<dyn Fn()>,
+    on_menu: Rc<dyn Fn()>,
+    on_help: Rc<dyn Fn()>,
 ) {
     let mut actions = Vec::new();
     for (name, direction) in [
@@ -100,6 +120,20 @@ pub fn add_input_actions(
         actions.push(
             gio::ActionEntry::builder(name)
                 .activate(move |w: &gtk::ApplicationWindow, _, _| {
+                    let dir = match direction {
+                        gtk::DirectionType::Up | gtk::DirectionType::Left => -1,
+                        _ => 1,
+                    };
+                    let horizontal = matches!(
+                        direction,
+                        gtk::DirectionType::Left | gtk::DirectionType::Right
+                    );
+                    let focus = gtk::prelude::GtkWindowExt::focus(w);
+                    if horizontal && focus.as_ref().is_some_and(|f| settings::adjust(f, dir))
+                        || !horizontal && help::scroll(dir)
+                    {
+                        return;
+                    }
                     w.child_focus(direction);
                 })
                 .build(),
@@ -146,7 +180,20 @@ pub fn add_input_actions(
     );
     actions.push(
         gio::ActionEntry::builder("menu")
-            .activate(|_, _, _| {})
+            .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                if !player::is_open() {
+                    on_menu();
+                }
+            })
+            .build(),
+    );
+    actions.push(
+        gio::ActionEntry::builder("show-help")
+            .activate(move |_: &gtk::ApplicationWindow, _, _| {
+                if !player::is_open() {
+                    on_help();
+                }
+            })
             .build(),
     );
     for (name, action) in [
@@ -244,6 +291,8 @@ pub(crate) mod tests {
             &window,
             Rc::new(move || counter.set(counter.get() + 1)),
             Rc::new(|| {}),
+            Rc::new(|| {}),
+            Rc::new(|| {}),
         );
         window.present();
         let ctx = glib::MainContext::default();
@@ -268,6 +317,7 @@ pub(crate) mod tests {
         for name in [
             "accept",
             "menu",
+            "show-help",
             "options",
             "play-pause",
             "seek-back",

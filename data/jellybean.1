@@ -87,9 +87,15 @@ Keys: \fBEscape\fR, \fBBackSpace\fR, \fB0x100810ae\fR
 .TP
 .B menu
 Menu.
-Opens the app menu.
+Opens the settings screen.
 .br
 Keys: \fBF10\fR, \fBMenuKB\fR
+.TP
+.B show\-help
+Keyboard shortcuts.
+Shows every key binding with its keys. Not on the player screen or in a text field.
+.br
+Keys: \fBquestion\fR
 .TP
 .B options
 Options.
@@ -137,7 +143,7 @@ Settings are read from
 .I $XDG_CONFIG_HOME/jellybean/config.ini
 (usually
 .IR ~/.config/jellybean/config.ini )
-when Jellybean starts; restart it to apply changes.
+when Jellybean starts; restart it to apply changes made by editing the file. The settings screen (the menu key) applies its changes at once and writes them to this file.
 The file uses GLib key-file (INI) syntax and every key is optional.
 .PP
 When
@@ -184,6 +190,22 @@ The most a stream may use, in megabits per second, 0 to 1000.
 When a title needs more, the server transcodes it down.
 .br
 Default: \fB0\fR
+.TP
+.B audio_language
+The audio language to start a title with: a language code such as \fBeng\fR, \fBfra\fR or \fBjpn\fR,
+or \fBserver\fR to use the server's choice.
+.br
+Default: \fBserver\fR
+.TP
+.B subtitle_language
+The subtitle language to prefer, or \fBserver\fR for none.
+.br
+Default: \fBserver\fR
+.TP
+.B subtitles
+Subtitles at the start: \fBoff\fR, \fBauto\fR (the server's choice) or \fBalways\fR (in the subtitle language).
+.br
+Default: \fBauto\fR
 .SH FILES
 .TP
 .I $XDG_CONFIG_HOME/jellybean/config.ini
