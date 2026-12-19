@@ -381,6 +381,55 @@ fn errors_read_well() {
     );
 }
 
+/// `BRW-11`, `BRW-12`: the sort, order, filter and letter in the request.
+#[test]
+fn a_library_request_carries_sort_filter_and_letter() {
+    let q = |sort, descending, filter, from_letter| {
+        library_path(
+            "u",
+            "p",
+            0,
+            &LibraryQuery {
+                sort,
+                descending,
+                filter,
+                from_letter,
+            },
+        )
+    };
+    let p = q(Sort::Year, true, Filter::Unwatched, None);
+    assert!(
+        p.contains("sortBy=ProductionYear,SortName&sortOrder=Descending"),
+        "{p}"
+    );
+    assert!(p.contains("&filters=IsUnplayed"), "{p}");
+    let p = q(Sort::Added, false, Filter::Favorites, None);
+    assert!(
+        p.contains("sortBy=DateCreated,SortName&sortOrder=Ascending"),
+        "{p}"
+    );
+    assert!(p.contains("&filters=IsFavorite"), "{p}");
+    assert!(q(Sort::Rating, false, Filter::All, None).contains("sortBy=CommunityRating,SortName"));
+    assert!(!q(Sort::Name, false, Filter::All, None).contains("filters="));
+    assert!(q(Sort::Name, false, Filter::All, Some('D')).contains("&nameStartsWithOrGreater=D"));
+    assert!(!q(Sort::Name, false, Filter::All, Some('#')).contains("name"));
+    assert!(q(Sort::Name, true, Filter::All, Some('D')).contains("&nameLessThan=E"));
+    assert!(q(Sort::Name, true, Filter::All, Some('#')).contains("&nameLessThan=A"));
+}
+
+/// `BRW-14`: a saved position of 0 is posted.
+#[test]
+fn a_position_is_reset_with_a_post() {
+    let s = fake(&[("POST /UserItems/a1/UserData?userId=u", &[(200, "{}")])]);
+    run(Client::new("d").reset_position(&s.address, "TOK", "u", "a1")).unwrap();
+    let reqs = s.reqs.lock().unwrap();
+    assert!(
+        reqs[0].body.contains("\"PlaybackPositionTicks\":0"),
+        "{:?}",
+        reqs[0].body
+    );
+}
+
 const ITEMS: &str = r#"{"Items":[
   {"Id":"a1","Name":"Alien","ProductionYear":1979,"Overview":"In space.","RunTimeTicks":71400000000,"ImageTags":{"Primary":"t1"},"IsFolder":false},
   {"Id":"b2","Name":"Blank","IsFolder":true},
@@ -411,7 +460,15 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
     );
     assert!(views[1].poster_tag.is_none() && views[1].is_folder && views[1].year.is_none());
     assert_eq!(run(c.resume(&s.address, "TOK", "u 1")).unwrap().len(), 2);
-    let (items, total) = run(c.library(&s.address, "TOK", "u 1", "p1", 100)).unwrap();
+    let (items, total) = run(c.library(
+        &s.address,
+        "TOK",
+        "u 1",
+        "p1",
+        100,
+        &LibraryQuery::default(),
+    ))
+    .unwrap();
     assert_eq!(items.len(), 2);
     assert_eq!(total, 250, "250 in the library, 2 loaded");
     let reqs = s.reqs.lock().unwrap();
@@ -426,7 +483,7 @@ fn browsing_reads_libraries_continue_watching_and_a_library() {
     for part in [
         "recursive=true",
         "includeItemTypes=Movie,Series,BoxSet",
-        "sortBy=SortName",
+        "sortBy=SortName&sortOrder=Ascending",
         "startIndex=100&limit=100",
     ] {
         assert!(lib.line.contains(part), "{part}: {}", lib.line);
@@ -441,7 +498,7 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
     )]);
     let c = Client::new("d");
     assert_eq!(
-        &run(c.poster(&s.address, "TOK", "a1", "t1")).unwrap()[..],
+        &run(c.poster(&s.address, "TOK", "a1", "t1", 400)).unwrap()[..],
         b"PNGBYTES"
     );
     let gone = fake(&[("GET /UserViews", &[(401, "")])]);
@@ -450,7 +507,7 @@ fn a_poster_is_the_raw_bytes_and_failures_are_told_apart() {
         Err(Error::Unauthorized)
     );
     assert_eq!(
-        run(c.poster(&closed_port(), "TOK", "a1", "t1")),
+        run(c.poster(&closed_port(), "TOK", "a1", "t1", 400)),
         Err(Error::Unreachable)
     );
     assert_eq!(

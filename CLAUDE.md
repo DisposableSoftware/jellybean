@@ -57,10 +57,10 @@ scripts/manual/browse.sh  sign in to the fake server and walk home, a library an
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
 src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
 scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers from the fake server  PERF
-src/imagecache.rs  the poster cache on disk and the last decoded posters in memory   PERF-2 PERF-3 PERF-4
+src/imagecache.rs  the poster cache on disk, the last decoded posters in memory, the decode on a worker thread   PERF-2 PERF-3 PERF-4 PERF-12 PERF-13
 src/homecache.rs   the last home rows on disk                                  PERF-9
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
-src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs   BRW-1 to BRW-10, LOOK-13 to LOOK-18, PERF-4 to PERF-10
+src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs, library bar and letter jumps, Continue Watching options   BRW-1 to BRW-15, LOOK-13 to LOOK-18, PERF-4 to PERF-14
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
 src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
@@ -72,6 +72,8 @@ scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, b
 scripts/manual/real-jellyfin.sh  the app against a real Jellyfin (nixpkgs) with ffmpeg media, behind real-proxy.py; lib-real.sh starts and stops the server  ACCT-10 ACCT-11 ACCT-12 PLAY STRM-6 STRM-7 BRW-8
 src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of tokens
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
+scripts/manual/library.sh  the library bar, letter jumps, a collection, Continue Watching options, poster fallback, a failing page  BRW-11 to BRW-15 PERF-5 PERF-10
+scripts/manual/unreachable.sh  home from the cache with the server gone  ACCT-12
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/settings.rs    the settings screen, live settings, home options             SET-1 to SET-10
 src/help.rs        the keyboard shortcuts screen                              KEY-5, WIN-5

@@ -134,7 +134,9 @@ pub fn add_input_actions(
                     {
                         return;
                     }
-                    w.child_focus(direction);
+                    if !crate::browse::library_bar_focus(direction) {
+                        w.child_focus(direction);
+                    }
                 })
                 .build(),
         );
@@ -206,7 +208,9 @@ pub fn add_input_actions(
         actions.push(
             gio::ActionEntry::builder(name)
                 .activate(move |_: &gtk::ApplicationWindow, _, _| {
-                    player::dispatch(action);
+                    if !player::dispatch(action) {
+                        crate::browse::shoulder(if name == "next" { 1 } else { -1 });
+                    }
                 })
                 .build(),
         );

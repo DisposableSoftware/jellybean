@@ -325,17 +325,39 @@ impl Client {
         user_id: &str,
         parent_id: &str,
         start: u64,
+        query: &LibraryQuery,
     ) -> Result<(Vec<Item>, u64), Error> {
-        let path = format!(
-            "/Items?userId={}&parentId={}&recursive=true&includeItemTypes=Movie,Series,BoxSet&sortBy=SortName&startIndex={start}&limit={LIBRARY_PAGE}&fields=Overview",
-            escape(user_id),
-            escape(parent_id)
-        );
+        let path = library_path(user_id, parent_id, start, query);
         let v = self
             .request("GET", address, &path, Some(token), None)
             .await?;
         let total = v["TotalRecordCount"].as_u64().unwrap_or(0);
         Ok((parse_items(&v), total))
+    }
+
+    /// `POST /UserItems/{id}/UserData` with a saved position of 0 (`BRW-14`): the title
+    /// leaves Continue Watching.
+    pub async fn reset_position(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        let path = format!(
+            "/UserItems/{}/UserData?userId={}",
+            escape(id),
+            escape(user_id)
+        );
+        self.request(
+            "POST",
+            address,
+            &path,
+            Some(token),
+            Some(json!({ "PlaybackPositionTicks": 0 })),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// `GET /Items?searchTerm=` (`BRW-10`): titles, series and episodes that match.
@@ -442,9 +464,10 @@ impl Client {
         token: &str,
         id: &str,
         tag: &str,
+        width: u32,
     ) -> Result<glib::Bytes, Error> {
         let path = format!(
-            "/Items/{}/Images/Primary?maxWidth={POSTER_WIDTH}&tag={}",
+            "/Items/{}/Images/Primary?maxWidth={width}&tag={}",
             escape(id),
             escape(tag)
         );
@@ -486,11 +509,103 @@ impl Client {
 /// The most results a search shows (`BRW-10`).
 pub const SEARCH_LIMIT: u64 = 60;
 
+/// What a library is sorted by (`BRW-11`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sort {
+    #[default]
+    Name,
+    Added,
+    Year,
+    Rating,
+}
+
+impl Sort {
+    pub const ALL: [Sort; 4] = [Sort::Name, Sort::Added, Sort::Year, Sort::Rating];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Sort::Name => "Name",
+            Sort::Added => "Date added",
+            Sort::Year => "Release year",
+            Sort::Rating => "Rating",
+        }
+    }
+
+    fn api(self) -> &'static str {
+        match self {
+            Sort::Name => "SortName",
+            Sort::Added => "DateCreated,SortName",
+            Sort::Year => "ProductionYear,SortName",
+            Sort::Rating => "CommunityRating,SortName",
+        }
+    }
+}
+
+/// Which items a library shows (`BRW-11`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Filter {
+    #[default]
+    All,
+    Unwatched,
+    Favorites,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 3] = [Filter::All, Filter::Unwatched, Filter::Favorites];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Unwatched => "Unwatched",
+            Filter::Favorites => "Favorites",
+        }
+    }
+}
+
+/// How a library is read: sort, order, filter, and the letter it starts at (`BRW-11`, `BRW-12`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LibraryQuery {
+    pub sort: Sort,
+    pub descending: bool,
+    pub filter: Filter,
+    /// Start at the first name of this letter, `#` for digits and symbols.
+    pub from_letter: Option<char>,
+}
+
+/// The request for one page of a library (`BRW-2`, `BRW-11`, `BRW-12`).
+pub fn library_path(user_id: &str, parent_id: &str, start: u64, q: &LibraryQuery) -> String {
+    let mut path = format!(
+        "/Items?userId={}&parentId={}&recursive=true&includeItemTypes=Movie,Series,BoxSet&sortBy={}&sortOrder={}&startIndex={start}&limit={LIBRARY_PAGE}&fields=Overview",
+        escape(user_id),
+        escape(parent_id),
+        q.sort.api(),
+        if q.descending {
+            "Descending"
+        } else {
+            "Ascending"
+        },
+    );
+    match q.filter {
+        Filter::All => {}
+        Filter::Unwatched => path.push_str("&filters=IsUnplayed"),
+        Filter::Favorites => path.push_str("&filters=IsFavorite"),
+    }
+    if let Some(l) = q.from_letter {
+        match (q.descending, l) {
+            (false, '#') => {}
+            (false, l) => path.push_str(&format!("&nameStartsWithOrGreater={l}")),
+            (true, '#') => path.push_str("&nameLessThan=A"),
+            (true, l) => path.push_str(&format!(
+                "&nameLessThan={}",
+                escape(&char::from_u32(u32::from(l) + 1).unwrap_or('~').to_string())
+            )),
+        }
+    }
+    path
+}
+
 /// Items per library request (`PERF-5`).
 pub const LIBRARY_PAGE: u64 = 100;
-
-/// The width asked for when fetching a poster (`BRW-3`).
-pub const POSTER_WIDTH: u32 = 400;
 
 fn escape(s: &str) -> String {
     glib::Uri::escape_string(s, None, false).to_string()

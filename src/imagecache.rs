@@ -11,8 +11,29 @@ pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const TRIM_TO: u64 = MAX_BYTES / 4 * 3;
 /// A trim runs after this many posters are written.
 const TRIM_EVERY: u32 = 100;
-/// Decoded posters kept in memory (`PERF-4`).
-pub const MEMORY: usize = 64;
+/// Decoded posters kept in memory (`PERF-4`, `PERF-13`).
+pub const MEMORY: usize = 32;
+
+/// The width to ask for a picture shown `base` px wide at `scale` (the window's scale times the
+/// display's): rounded up to a multiple of 100, between `min` and `max` (`PERF-13`).
+pub fn width_for(base: f64, scale: f64, min: u32, max: u32) -> u32 {
+    let px = (base * scale).ceil().max(1.0) as u32;
+    (px.div_ceil(100) * 100).clamp(min, max)
+}
+
+struct Sendable(gdk::Texture);
+// SAFETY: GdkTexture is immutable and documented as thread-safe; it is only moved, never shared
+// as a widget, and the main loop is the only place it is shown (`PERF-12`).
+unsafe impl Send for Sendable {}
+
+/// Decodes a picture on a worker thread (`PERF-12`).
+pub async fn decode(bytes: glib::Bytes) -> Option<gdk::Texture> {
+    gio::spawn_blocking(move || gdk::Texture::from_bytes(&bytes).ok().map(Sendable))
+        .await
+        .ok()
+        .flatten()
+        .map(|s| s.0)
+}
 
 pub fn dir() -> PathBuf {
     glib::user_cache_dir().join("jellybean").join("posters")
@@ -177,6 +198,16 @@ pub fn memory_put(key: &str, texture: &gdk::Texture) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PERF-13`: widths fit the card, rounded up.
+    #[test]
+    fn a_width_fits_the_card_and_rounds_up() {
+        assert_eq!(width_for(200.0, 1.0, 200, 400), 200);
+        assert_eq!(width_for(200.0, 1.25, 200, 400), 300);
+        assert_eq!(width_for(200.0, 4.0, 200, 400), 400);
+        assert_eq!(width_for(100.0, 1.0, 200, 400), 200);
+        assert_eq!(width_for(288.0, 1.0, 300, 640), 300);
+    }
 
     /// `PERF-2`: item, tag and width name the file; odd characters can't leave the folder.
     #[test]

@@ -69,6 +69,7 @@ window.jellybean button.card.tv-focus .poster, window.jellybean button.card.tv-f
   outline: {ow}px solid @mauve; outline-offset: {oo}px; box-shadow: 0 0 {glow}px alpha(@mauve, 0.5);
 }}
 window.jellybean .skeleton-line {{ background: alpha(@surface0, 0.55); border-radius: {pb}px; min-height: {pb2}px; min-width: {sl}px; }}
+window.jellybean .letter-flash {{ font-size: {t1}px; font-weight: 800; background: alpha(@mantle, 0.85); color: @mauve; border-radius: {pr}px; padding: {cp}px {p40}px; }}
 window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @surface1; }}
 window.jellybean .poster-check {{ background: @mauve; color: @base; border-radius: {pr}px; padding: 0 {cp}px; margin: {cp}px; font-weight: 800; }}
 window.jellybean progressbar.card-progress {{ margin: 0 {cp}px; }}
@@ -93,6 +94,7 @@ window.jellybean .page-body > label.title-2 {{ margin-left: {room}px; }}
 window.jellybean .page-x {{ padding: 0 {pad}px; }}
 window.jellybean .hero-text {{ min-height: {hh}px; padding: {p40}px {hm}px {br}px {hm}px; }}
 window.jellybean .title-info {{ padding: {pad}px {hm}px; }}
+window.jellybean .title-poster {{ padding-left: {hm}px; }}
 window.jellybean label.hero-title {{ font-size: {t4}px; font-weight: 800; }}
 window.jellybean label.hero-meta {{ color: @subtext0; font-weight: 700; }}
 window.jellybean label.hero-overview {{ color: @text; }}
