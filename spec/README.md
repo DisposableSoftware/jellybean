@@ -15,6 +15,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [integration.md](integration.md) | `INT` | XDG/freedesktop, desktop entry, Nix, command line, man page |
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
 | [browse.md](browse.md) | `BRW` | Home, libraries, titles (a first, shallow cut) |
+| [performance.md](performance.md) | `PERF` | How speed is measured, the image cache, paging, start-up |
 | [playback.md](playback.md) | `PLAY` | The player: libmpv, audio and subtitles, resume, reporting |
 | [streaming.md](streaming.md) | `STRM` | Start-up time, buffering, reconnecting, bitrate cap, transcodes |
 | [update.md](update.md) | `UPD` | The app updates its own AppImage |

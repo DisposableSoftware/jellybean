@@ -55,8 +55,12 @@ src/discovery.rs   LAN discovery over UDP 7359                               ACC
 src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-10
 scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
+src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
+scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers from the fake server  PERF
+src/imagecache.rs  the poster cache on disk and the last decoded posters in memory   PERF-2 PERF-3 PERF-4
+src/homecache.rs   the last home rows on disk                                  PERF-9
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
-src/browse.rs      home, search, library, series, season and title screens, cards, poster workers   BRW-1 to BRW-10, LOOK-13 to LOOK-18
+src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs   BRW-1 to BRW-10, LOOK-13 to LOOK-18, PERF-4 to PERF-10
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
 src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7

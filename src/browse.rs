@@ -1,7 +1,9 @@
 //! Home, libraries and a title's page (`BRW-1` to `BRW-6`): a first, shallow cut.
 
 use crate::accounts::Server;
-use crate::jellyfin::{Error, Item, LIBRARY_LIMIT};
+use crate::homecache::{self, Rows};
+use crate::imagecache;
+use crate::jellyfin::{Error, Item, POSTER_WIDTH};
 use crate::player;
 use crate::screens::{self, Nav};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -12,6 +14,9 @@ use std::time::Duration;
 
 /// Posters load at most this many at a time (`BRW-3`).
 pub const POSTER_WORKERS: usize = 4;
+
+/// A picture is asked for from the server only after this long on show (`PERF-4`).
+const NETWORK_DELAY: Duration = Duration::from_millis(80);
 
 /// Backdrops on landscape cards are fetched this wide (`LOOK-14`).
 const CARD_BACKDROP_WIDTH: u32 = 640;
@@ -86,23 +91,85 @@ pub enum Art {
 }
 
 /// The picture on a landscape card: an episode's own still, else the item's backdrop, else
-/// its poster, cropped (`LOOK-14`).
-pub fn landscape_art(item: &Item) -> Option<(String, Art)> {
+/// its poster, cropped (`LOOK-14`). Gives the item to ask for, the image tag and which picture.
+pub fn landscape_art(item: &Item) -> Option<(String, String, Art)> {
     if item.kind != "Episode"
-        && let Some(id) = &item.backdrop_id
+        && let (Some(id), Some(tag)) = (&item.backdrop_id, &item.backdrop_tag)
     {
-        return Some((id.clone(), Art::Backdrop));
+        return Some((id.clone(), tag.clone(), Art::Backdrop));
     }
-    item.has_poster.then(|| (item.id.clone(), Art::Poster))
+    item.poster_tag
+        .as_ref()
+        .map(|tag| (item.id.clone(), tag.clone(), Art::Poster))
 }
 
-/// A picture to fetch: the item id, which one, the picture to fill and the letter to hide.
-type PosterJob = (
-    String,
-    Art,
-    glib::WeakRef<gtk::Picture>,
-    glib::WeakRef<gtk::Label>,
-);
+/// A picture to fetch (`PERF-4`): the cache key, what to ask the server for, and the widgets
+/// to fill.
+struct PosterJob {
+    key: String,
+    id: String,
+    tag: String,
+    art: Art,
+    picture: glib::WeakRef<gtk::Picture>,
+    letter: glib::WeakRef<gtk::Label>,
+}
+
+impl PosterJob {
+    /// A card reused for another item, gone, or scrolled out of view no longer wants this
+    /// picture (`PERF-4`); it asks again when it is shown.
+    fn stale(&self) -> bool {
+        self.picture
+            .upgrade()
+            .is_none_or(|p| p.widget_name() != self.key || !p.is_mapped())
+    }
+
+    fn width(&self) -> u32 {
+        match self.art {
+            Art::Poster => POSTER_WIDTH,
+            Art::Backdrop => CARD_BACKDROP_WIDTH,
+        }
+    }
+}
+
+/// Wakes the poster dispatcher when a job arrives or one ends.
+#[derive(Default)]
+struct Wake {
+    flag: Cell<bool>,
+    waker: RefCell<Option<std::task::Waker>>,
+}
+
+impl Wake {
+    fn notify(&self) {
+        self.flag.set(true);
+        if let Some(w) = self.waker.borrow_mut().take() {
+            w.wake();
+        }
+    }
+
+    async fn wait(&self) {
+        std::future::poll_fn(|cx| {
+            if self.flag.replace(false) {
+                std::task::Poll::Ready(())
+            } else {
+                *self.waker.borrow_mut() = Some(cx.waker().clone());
+                std::task::Poll::Pending
+            }
+        })
+        .await
+    }
+}
+
+/// Aborts the poster jobs still running when the screen they belong to is left (`BRW-6`).
+#[derive(Default)]
+struct Running(RefCell<HashMap<u64, glib::JoinHandle<()>>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        for (_, h) in self.0.borrow_mut().drain() {
+            h.abort();
+        }
+    }
+}
 
 /// Called when a card takes the focus (`LOOK-13`).
 type FocusHook = Rc<dyn Fn(&Item)>;
@@ -112,55 +179,174 @@ struct Ctx {
     nav: Rc<Nav>,
     server: Server,
     queue: RefCell<VecDeque<PosterJob>>,
+    wake: Wake,
+    dir: std::path::PathBuf,
     on_focus: RefCell<Option<FocusHook>>,
     backdrops: RefCell<HashMap<String, gdk::Texture>>,
 }
 
 impl Ctx {
-    /// Starts the poster workers on the screen on top: leaving it cancels them (`BRW-6`).
+    /// Starts the poster dispatcher on the screen on top: leaving it cancels it (`BRW-6`).
+    /// At most `POSTER_WORKERS` jobs run at once (`BRW-3`, `PERF-4`), and it sleeps when
+    /// there is nothing to do.
     fn new(nav: &Rc<Nav>, server: &Server) -> Rc<Self> {
         let ctx = Rc::new(Self {
             nav: nav.clone(),
             server: server.clone(),
             queue: RefCell::default(),
+            wake: Wake::default(),
+            dir: imagecache::dir(),
             on_focus: RefCell::default(),
             backdrops: RefCell::default(),
         });
-        for _ in 0..POSTER_WORKERS {
-            let c = ctx.clone();
-            nav.spawn_on_top(async move {
-                loop {
-                    let job = c.queue.borrow_mut().pop_front();
-                    let Some((id, art, picture, letter)) = job else {
-                        glib::timeout_future(Duration::from_millis(60)).await;
-                        continue;
+        let c = ctx.clone();
+        nav.spawn_on_top(async move {
+            let running = Rc::new(Running::default());
+            let mut next_id = 0u64;
+            loop {
+                while running.0.borrow().len() < POSTER_WORKERS {
+                    let Some(job) = c.queue.borrow_mut().pop_front() else {
+                        break;
                     };
-                    if picture.upgrade().is_none() {
+                    if job.stale() {
                         continue;
                     }
-                    let Some(session) = &c.server.session else {
-                        continue;
-                    };
-                    let (addr, token) = (&c.server.address, &session.token);
-                    let client = &c.nav.shared.client;
-                    let got = match art {
-                        Art::Poster => client.poster(addr, token, &id).await,
-                        Art::Backdrop => {
-                            client.backdrop(addr, token, &id, CARD_BACKDROP_WIDTH).await
-                        }
-                    };
-                    if let (Ok(bytes), Some(picture)) = (got, picture.upgrade())
-                        && let Ok(texture) = gdk::Texture::from_bytes(&bytes)
-                    {
-                        picture.set_paintable(Some(&texture));
-                        if let Some(l) = letter.upgrade() {
-                            l.set_visible(false);
-                        }
-                    }
+                    next_id += 1;
+                    let id = next_id;
+                    let (c2, running2) = (c.clone(), running.clone());
+                    let handle = glib::spawn_future_local(async move {
+                        c2.fetch(job).await;
+                        running2.0.borrow_mut().remove(&id);
+                        c2.wake.notify();
+                    });
+                    running.0.borrow_mut().insert(id, handle);
                 }
-            });
-        }
+                c.wake.wait().await;
+            }
+        });
         ctx
+    }
+
+    /// The picture for a job: from disk, else from the server, then on show (`PERF-2`).
+    async fn fetch(&self, job: PosterJob) {
+        let Some(session) = &self.server.session else {
+            return;
+        };
+        let mut texture = None;
+        let on_disk = imagecache::read(&self.dir, &job.key).await;
+        if job.stale() {
+            return;
+        }
+        if let Some(bytes) = on_disk {
+            between_frames().await;
+            texture = gdk::Texture::from_bytes(&bytes).ok();
+            if texture.is_none() {
+                imagecache::remove(&self.dir, &job.key).await;
+            } else {
+                crate::perf::mark("poster", "disk");
+            }
+        }
+        if texture.is_none() {
+            // A card scrolled past in a moment is gone before this wakes.
+            glib::timeout_future(NETWORK_DELAY).await;
+            if job.stale() {
+                return;
+            }
+            let (addr, token) = (&self.server.address, &session.token);
+            let client = &self.nav.shared.client;
+            let got = match job.art {
+                Art::Poster => client.poster(addr, token, &job.id, &job.tag).await,
+                Art::Backdrop => {
+                    client
+                        .backdrop(addr, token, &job.id, &job.tag, job.width())
+                        .await
+                }
+            };
+            if got.is_ok() {
+                between_frames().await;
+            }
+            if let Ok(bytes) = got
+                && let Ok(t) = gdk::Texture::from_bytes(&bytes)
+            {
+                texture = Some(t);
+                crate::perf::mark("poster", "net");
+                let (dir, key) = (self.dir.clone(), job.key.clone());
+                glib::spawn_future_local(async move {
+                    imagecache::write(&dir, &key, &bytes).await;
+                    if imagecache::trim_due() {
+                        imagecache::trim(&dir).await;
+                    }
+                });
+            }
+        }
+        if let Some(t) = texture {
+            imagecache::memory_put(&job.key, &t);
+            if let Some(picture) = job.picture.upgrade()
+                && picture.widget_name() == job.key
+            {
+                show_poster(&picture, job.letter.upgrade().as_ref(), &t);
+            }
+        }
+    }
+
+    /// Names the picture a card will show. It is asked for once the card is on show: a grid
+    /// makes many cards that are never seen (`PERF-4`).
+    fn register_art(
+        &self,
+        picture: &gtk::Picture,
+        letter: &gtk::Label,
+        art: Option<(String, String, Art)>,
+    ) {
+        picture.set_widget_name("");
+        let Some((id, tag, art)) = art else { return };
+        let width = match art {
+            Art::Poster => POSTER_WIDTH,
+            Art::Backdrop => CARD_BACKDROP_WIDTH,
+        };
+        let kind = if art == Art::Poster { "p" } else { "b" };
+        picture.set_widget_name(&imagecache::key(kind, &id, &tag, width));
+        if picture.is_mapped() {
+            self.want_poster(picture, letter);
+        }
+    }
+
+    /// Shows the picture of a card from memory, or queues it (`PERF-4`).
+    fn want_poster(&self, picture: &gtk::Picture, letter: &gtk::Label) {
+        let key = picture.widget_name().to_string();
+        if key.is_empty() || picture.paintable().is_some() {
+            return;
+        }
+        if let Some(t) = imagecache::memory_get(&key) {
+            show_poster(picture, Some(letter), &t);
+            return;
+        }
+        let mut parts = key.splitn(4, '-');
+        let (Some(kind), Some(id), Some(tag)) = (parts.next(), parts.next(), parts.next()) else {
+            return;
+        };
+        self.queue.borrow_mut().push_back(PosterJob {
+            art: if kind == "b" {
+                Art::Backdrop
+            } else {
+                Art::Poster
+            },
+            id: id.to_owned(),
+            tag: tag.to_owned(),
+            key,
+            picture: picture.downgrade(),
+            letter: letter.downgrade(),
+        });
+        self.wake.notify();
+    }
+
+    /// Asks for the picture when the card is shown (`PERF-4`).
+    fn arm(self: &Rc<Self>, picture: &gtk::Picture, letter: &gtk::Label) {
+        let (ctx, letter) = (self.clone(), letter.downgrade());
+        picture.connect_map(move |p| {
+            if let Some(l) = letter.upgrade() {
+                ctx.want_poster(p, &l);
+            }
+        });
     }
 
     /// A card (`BRW-3`): poster over title and year; the letter stays when there is no poster.
@@ -255,14 +441,27 @@ impl Ctx {
         let art = if landscape {
             landscape_art(item)
         } else {
-            item.has_poster.then(|| (item.id.clone(), Art::Poster))
+            item.poster_tag
+                .as_ref()
+                .map(|tag| (item.id.clone(), tag.clone(), Art::Poster))
         };
-        if let Some((id, art)) = art {
-            self.queue
-                .borrow_mut()
-                .push_back((id, art, picture.downgrade(), initial.downgrade()));
-        }
+        self.arm(&picture, &initial);
+        self.register_art(&picture, &initial, art);
         button
+    }
+}
+
+/// Lets a frame be drawn before the next decode, so four pictures that arrive together don't
+/// hold up one key press (`PERF-7`).
+async fn between_frames() {
+    glib::timeout_future_with_priority(glib::Priority::DEFAULT_IDLE, Duration::from_millis(1))
+        .await;
+}
+
+fn show_poster(picture: &gtk::Picture, letter: Option<&gtk::Label>, t: &gdk::Texture) {
+    picture.set_paintable(Some(t));
+    if let Some(l) = letter {
+        l.set_visible(false);
     }
 }
 
@@ -593,19 +792,41 @@ pub fn chips(item: &Item) -> Vec<(String, &'static str)> {
 }
 
 /// The wide picture for `id`, from the screen's cache or the server (`LOOK-13`).
-async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str) -> Option<gdk::Texture> {
+async fn fetch_backdrop(ctx: &Rc<Ctx>, id: &str, tag: &str) -> Option<gdk::Texture> {
     if let Some(t) = ctx.backdrops.borrow().get(id) {
         return Some(t.clone());
     }
     let session = ctx.server.session.as_ref()?;
-    let bytes = ctx
-        .nav
-        .shared
-        .client
-        .backdrop(&ctx.server.address, &session.token, id, HERO_BACKDROP_WIDTH)
-        .await
-        .ok()?;
-    let texture = gdk::Texture::from_bytes(&bytes).ok()?;
+    // The disk cache serves it without a request; the decode waits for a frame to be
+    // drawn, as a poster's does (`PERF-2`, `PERF-4`).
+    let key = imagecache::key("b", id, tag, HERO_BACKDROP_WIDTH);
+    let mut texture = None;
+    if let Some(bytes) = imagecache::read(&ctx.dir, &key).await {
+        between_frames().await;
+        texture = gdk::Texture::from_bytes(&bytes).ok();
+    }
+    if texture.is_none() {
+        let bytes = ctx
+            .nav
+            .shared
+            .client
+            .backdrop(
+                &ctx.server.address,
+                &session.token,
+                id,
+                tag,
+                HERO_BACKDROP_WIDTH,
+            )
+            .await
+            .ok()?;
+        between_frames().await;
+        texture = Some(gdk::Texture::from_bytes(&bytes).ok()?);
+        let dir = ctx.dir.clone();
+        glib::spawn_future_local(async move {
+            imagecache::write(&dir, &key, &bytes).await;
+        });
+    }
+    let texture = texture?;
     let mut cache = ctx.backdrops.borrow_mut();
     if cache.len() >= BACKDROP_CACHE {
         cache.clear();
@@ -648,6 +869,7 @@ impl Hero {
         let ticket = self.ticket.get() + 1;
         self.ticket.set(ticket);
         let Some(id) = want else { return };
+        let tag = item.backdrop_tag.clone().unwrap_or_default();
         let (hero, ctx) = (self.clone(), self.ctx.upgrade());
         glib::timeout_add_local_once(HERO_DELAY, move || {
             let Some(ctx) = ctx else { return };
@@ -656,7 +878,7 @@ impl Hero {
             }
             let h = hero.clone();
             ctx.nav.clone().spawn_on_top(async move {
-                let texture = fetch_backdrop(&ctx, &id).await;
+                let texture = fetch_backdrop(&ctx, &id, &tag).await;
                 if h.ticket.get() != ticket {
                     return;
                 }
@@ -736,6 +958,7 @@ fn over_art(art: &gtk::Picture, scrim: &str, content: &impl IsA<gtk::Widget>) ->
 }
 
 pub fn home(nav: &Rc<Nav>, server: &Server) {
+    crate::perf::mark("home_open", "");
     let user = server
         .session
         .as_ref()
@@ -789,6 +1012,11 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         current: RefCell::new(None),
     });
     *ctx.on_focus.borrow_mut() = Some(Rc::new(move |it| hero.show(it)));
+    let view = Rc::new(HomeView {
+        rows: rows.clone(),
+        shown: RefCell::default(),
+        cards: RefCell::default(),
+    });
 
     out.connect_clicked(glib::clone!(
         #[strong]
@@ -803,66 +1031,45 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         move |_| nav.show_list()
     ));
 
+    // The last home screen, from disk, before the server has answered (`PERF-9`).
+    nav.spawn_on_top(glib::clone!(
+        #[strong]
+        ctx,
+        #[strong]
+        view,
+        #[strong]
+        fb,
+        async move {
+            if let Some(cached) = homecache::read(&ctx.server.id).await
+                && view.shown.borrow().is_none()
+            {
+                fb.done();
+                view.show(&ctx, &cached);
+                crate::perf::mark("home_cached", "");
+            }
+        }
+    ));
+
     let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
         #[strong]
         ctx,
         #[strong]
         fb,
-        #[weak]
-        rows,
+        #[strong]
+        view,
         move || {
-            fb.loading();
-            let ctx2 = ctx.clone();
-            ctx.nav.spawn_on_top(glib::clone!(
+            if view.shown.borrow().is_none() {
+                fb.loading();
+            }
+            ctx.nav.clone().spawn_on_top(glib::clone!(
                 #[strong]
-                ctx2,
+                ctx,
                 #[strong]
                 fb,
-                #[weak]
-                rows,
+                #[strong]
+                view,
                 async move {
-                    let c = &ctx2;
-                    let Some(session) = c.server.session.clone() else {
-                        return;
-                    };
-                    let (addr, nav) = (c.server.address.clone(), &c.nav);
-                    let result = async {
-                        let resume = nav
-                            .shared
-                            .client
-                            .resume(&addr, &session.token, &session.user_id)
-                            .await?;
-                        let views = nav
-                            .shared
-                            .client
-                            .views(&addr, &session.token, &session.user_id)
-                            .await?;
-                        Ok::<_, Error>((resume, views))
-                    }
-                    .await;
-                    match result {
-                        Err(e) => failed(&c.nav, &c.server, &e, &fb),
-                        Ok((resume, views)) => {
-                            fb.done();
-                            while let Some(child) = rows.first_child() {
-                                rows.remove(&child);
-                            }
-                            let mut first = None;
-                            if !resume.is_empty() {
-                                let cards: Vec<_> =
-                                    resume.iter().map(|it| resume_card(c, it)).collect();
-                                first = first.or(cards.first().cloned());
-                                rows.append(&row("Continue Watching", &cards));
-                            }
-                            let mut cards: Vec<_> = vec![search_card(c)];
-                            cards.extend(views.iter().map(|v| library_card(c, v)));
-                            first = first.or(cards.first().cloned());
-                            rows.append(&row("Libraries", &cards));
-                            if let Some(f) = first {
-                                focus_later(&f);
-                            }
-                        }
-                    }
+                    refresh_home(&ctx, &view, &fb).await;
                 }
             ));
         }
@@ -876,6 +1083,149 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
     load();
 }
 
+type Request<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<Item>, Error>> + 'a>>;
+
+/// Runs the requests together and gives their answers in the same order (`PERF-8`). Dropping
+/// the future drops every request.
+async fn join_all(mut requests: Vec<Request<'_>>) -> Vec<Result<Vec<Item>, Error>> {
+    let mut done: Vec<Option<Result<Vec<Item>, Error>>> = requests.iter().map(|_| None).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (req, slot) in requests.iter_mut().zip(done.iter_mut()) {
+            if slot.is_none() {
+                match req.as_mut().poll(cx) {
+                    std::task::Poll::Ready(v) => *slot = Some(v),
+                    std::task::Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            std::task::Poll::Pending
+        } else {
+            std::task::Poll::Ready(())
+        }
+    })
+    .await;
+    done.into_iter().flatten().collect()
+}
+
+/// The rows on show, and the cards in each, so a refresh can keep the focus where it was.
+struct HomeView {
+    rows: gtk::Box,
+    shown: RefCell<Option<Rows>>,
+    cards: RefCell<Vec<Vec<gtk::Button>>>,
+}
+
+impl HomeView {
+    /// Draws the rows. The focus stays on the same place in the same row when it was in them
+    /// (`PERF-9`); otherwise it goes to the first card.
+    fn show(&self, c: &Rc<Ctx>, data: &Rows) {
+        let focus = self
+            .rows
+            .root()
+            .and_downcast::<gtk::Window>()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w));
+        let keep = focus.and_then(|f| {
+            self.cards.borrow().iter().enumerate().find_map(|(r, row)| {
+                row.iter()
+                    .position(|b| b.upcast_ref::<gtk::Widget>() == &f)
+                    .map(|i| (r, i))
+            })
+        });
+        while let Some(child) = self.rows.first_child() {
+            self.rows.remove(&child);
+        }
+        let mut cards: Vec<Vec<gtk::Button>> = Vec::new();
+        let mut add = |title: &str, row_cards: Vec<gtk::Button>| {
+            self.rows.append(&row(title, &row_cards));
+            cards.push(row_cards);
+        };
+        if !data.resume.is_empty() {
+            add(
+                "Continue Watching",
+                data.resume.iter().map(|it| resume_card(c, it)).collect(),
+            );
+        }
+        if !data.next_up.is_empty() {
+            add(
+                "Next Up",
+                data.next_up.iter().map(|it| resume_card(c, it)).collect(),
+            );
+        }
+        if !data.latest.is_empty() {
+            add(
+                "Recently Added",
+                data.latest.iter().map(|it| open_item_card(c, it)).collect(),
+            );
+        }
+        let mut libs = vec![search_card(c)];
+        libs.extend(data.views.iter().map(|v| library_card(c, v)));
+        add("Libraries", libs);
+        let target = keep
+            .and_then(|(r, i)| cards.get(r).and_then(|row| row.get(i)))
+            .or_else(|| cards.first().and_then(|row| row.first()))
+            .cloned();
+        *self.cards.borrow_mut() = cards;
+        *self.shown.borrow_mut() = Some(data.clone());
+        if let Some(t) = target {
+            focus_later(&t);
+        }
+    }
+}
+
+/// Asks the server for every row, and the session check, at once (`PERF-8`); a refresh that
+/// changes nothing leaves the screen alone (`PERF-9`).
+async fn refresh_home(c: &Rc<Ctx>, view: &HomeView, fb: &Feedback) {
+    let Some(session) = c.server.session.clone() else {
+        return;
+    };
+    let (addr, token, uid) = (&c.server.address, &session.token, &session.user_id);
+    let client = &c.nav.shared.client;
+    let mut answers = join_all(vec![
+        Box::pin(client.resume(addr, token, uid)),
+        Box::pin(client.views(addr, token, uid)),
+        Box::pin(client.next_up(addr, token, uid)),
+        Box::pin(client.latest(addr, token, uid)),
+        Box::pin(async { client.check_session(addr, token).await.map(|()| Vec::new()) }),
+    ])
+    .await;
+    if answers
+        .iter()
+        .any(|a| matches!(a, Err(Error::Unauthorized)))
+    {
+        screens::session_ended(&c.nav, &c.server);
+        return;
+    }
+    let _ = answers.pop();
+    let (latest, next_up, views, resume) = (
+        answers.pop().unwrap_or(Ok(Vec::new())),
+        answers.pop().unwrap_or(Ok(Vec::new())),
+        answers.pop().unwrap_or(Ok(Vec::new())),
+        answers.pop().unwrap_or(Ok(Vec::new())),
+    );
+    // The two rows that were always there decide whether the refresh worked; a server
+    // without Next Up or Latest just leaves those rows out.
+    let (resume, views) = match (resume, views) {
+        (Ok(r), Ok(v)) => (r, v),
+        (Err(e), _) | (_, Err(e)) => {
+            failed(&c.nav, &c.server, &e, fb);
+            return;
+        }
+    };
+    let data = Rows {
+        resume,
+        next_up: next_up.unwrap_or_default(),
+        latest: latest.unwrap_or_default(),
+        views,
+    };
+    fb.done();
+    if view.shown.borrow().as_ref() != Some(&data) {
+        view.show(c, &data);
+        homecache::write(&c.server.id, &data).await;
+    }
+    crate::perf::mark("home_content", "");
+}
 fn open_item_card(c: &Rc<Ctx>, item: &Item) -> gtk::Button {
     let (ctx, it) = (c.clone(), item.clone());
     c.card(item, move || open_item(&ctx, &it))
@@ -914,54 +1264,192 @@ fn library_card(c: &Rc<Ctx>, lib: &Item) -> gtk::Button {
     c.card(lib, move || library(&ctx.nav, &ctx.server, &it))
 }
 
-// ---- a library (BRW-2) -------------------------------------------------------------
+// ---- a library (BRW-2, PERF-5, PERF-6) ---------------------------------------------
 
-fn card_grid() -> gtk::FlowBox {
-    gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .homogeneous(true)
-        .min_children_per_line(1)
-        .max_children_per_line(14)
-        .row_spacing(28)
-        .column_spacing(24)
-        .valign(gtk::Align::Start)
-        .css_classes(["focus-room"])
-        .build()
+/// A card within this many places of the end asks for the next page (`PERF-5`).
+const NEAR_END: u32 = 40;
+
+/// The call that asks for the next page, set once the library screen is built.
+type LoadMore = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
+/// Where a library is in its pages.
+struct Pages {
+    total: Cell<u64>,
+    loading: Cell<bool>,
+}
+
+fn item_in(list_item: &gtk::ListItem) -> Option<Item> {
+    let obj = list_item.item()?.downcast::<glib::BoxedAnyObject>().ok()?;
+    let item = obj.borrow::<Item>().clone();
+    Some(item)
 }
 
 pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
+    crate::perf::mark("library_open", "");
     let content = body();
     content.append(&heading(&lib.name, "title-2"));
     let (feedback, fb) = Feedback::new(Shape::Poster);
-    let grid = card_grid();
     content.append(&feedback);
-    content.append(&grid);
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    let more_status = status_label();
+    more_status.set_visible(false);
     let ctx = Ctx::new(nav, server);
-    let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
+    let model = gio::ListStore::new::<glib::BoxedAnyObject>();
+    let pages = Rc::new(Pages {
+        total: Cell::new(0),
+        loading: Cell::new(false),
+    });
+
+    // A card made by the grid has no style until it is placed, so the grid would measure the
+    // cell as tiny and make hundreds of them. A hidden card in the screen is measured instead,
+    // and every cell asks for that size.
+    let sample = Item {
+        name: "0000000000000000".into(),
+        year: Some(1999),
+        ..Item::default()
+    };
+    let probe = ctx.card(&sample, || {});
+    probe.set_opacity(0.0);
+    probe.set_can_target(false);
+    probe.set_focusable(false);
+    probe.set_halign(gtk::Align::Start);
+    probe.set_valign(gtk::Align::Start);
+    set_card_room(&probe);
+    let card_size: Rc<Cell<(i32, i32)>> = Rc::default();
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(glib::clone!(
+        #[strong]
+        card_size,
+        move |_, obj| {
+            let Some(li) = obj.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            li.set_focusable(false);
+            let cell = gtk::Box::builder().halign(gtk::Align::Start).build();
+            let (w, h) = card_size.get();
+            if w > 0 {
+                cell.set_size_request(w, h);
+            }
+            li.set_child(Some(&cell));
+            crate::perf::mark("card_made", "");
+        }
+    ));
+    let grid = gtk::GridView::builder()
+        .model(&gtk::NoSelection::new(Some(model.clone())))
+        .min_columns(1)
+        .max_columns(14)
+        .vexpand(true)
+        .css_classes(["focus-room"])
+        .build();
+    let load_more: LoadMore = Rc::default();
+    // The card is built when a cell shows an item, as the other screens build theirs, and
+    // dropped when the cell is let go (`PERF-6`).
+    factory.connect_bind(glib::clone!(
+        #[strong]
+        ctx,
+        #[strong]
+        model,
+        #[strong]
+        pages,
+        #[strong]
+        load_more,
+        move |_, obj| {
+            let Some(li) = obj.downcast_ref::<gtk::ListItem>() else {
+                return;
+            };
+            let (Some(item), Some(cell)) = (item_in(li), li.child().and_downcast::<gtk::Box>())
+            else {
+                return;
+            };
+            let (c, it) = (ctx.clone(), item.clone());
+            let card = ctx.card(&item, move || open_item(&c, &it));
+            set_card_room(&card);
+            cell.append(&card);
+            let end = model.n_items();
+            if li.position() + NEAR_END >= end
+                && u64::from(end) < pages.total.get()
+                && !pages.loading.get()
+                && let Some(more) = load_more.borrow().clone()
+            {
+                more();
+            }
+        }
+    ));
+    factory.connect_unbind(|_, obj| {
+        if let Some(cell) = obj
+            .downcast_ref::<gtk::ListItem>()
+            .and_then(|li| li.child())
+            .and_downcast::<gtk::Box>()
+        {
+            while let Some(card) = cell.first_child() {
+                cell.remove(&card);
+            }
+        }
+    });
+    grid.set_factory(Some(&factory));
+    let scrolled = gtk::ScrolledWindow::builder()
+        .child(&grid)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .hexpand(true)
+        .vexpand(true)
+        .focusable(false)
+        .build();
+    let overlay = gtk::Overlay::builder()
+        .child(&scrolled)
+        .vexpand(true)
+        .build();
+    overlay.add_overlay(&probe);
+    content.append(&overlay);
+    content.append(&more_status);
+    nav.push(&content, HINTS.to_vec(), Vec::new(), None);
+
+    // One page: appends to the model; the first page also takes the focus.
+    let fetch: Rc<dyn Fn(u64)> = Rc::new(glib::clone!(
         #[strong]
         ctx,
         #[strong]
         lib,
         #[strong]
+        model,
+        #[strong]
+        pages,
+        #[strong]
+        card_size,
+        #[weak]
+        probe,
+        #[strong]
+        load_more,
+        #[strong]
         fb,
         #[weak]
-        grid,
+        more_status,
         #[weak]
-        content,
-        move || {
-            fb.loading();
+        grid,
+        move |start| {
+            pages.loading.set(true);
+            if start == 0 {
+                fb.loading();
+            }
             ctx.nav.clone().spawn_on_top(glib::clone!(
+                #[strong]
+                load_more,
+                #[strong]
+                card_size,
+                #[weak]
+                probe,
                 #[strong]
                 ctx,
                 #[strong]
                 lib,
                 #[strong]
+                model,
+                #[strong]
+                pages,
+                #[strong]
                 fb,
                 #[weak]
-                grid,
+                more_status,
                 #[weak]
-                content,
+                grid,
                 async move {
                     let Some(session) = ctx.server.session.clone() else {
                         return;
@@ -975,34 +1463,53 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                             &session.token,
                             &session.user_id,
                             &lib.id,
+                            start,
                         )
                         .await;
+                    pages.loading.set(false);
                     match r {
-                        Err(e) => failed(&ctx.nav, &ctx.server, &e, &fb),
-                        Ok((items, more)) => {
-                            fb.done();
-                            while let Some(child) = grid.first_child() {
-                                grid.remove(&child);
-                            }
-                            for (i, it) in items.iter().enumerate() {
-                                grid.append(&open_item_card(&ctx, it));
-                                if let Some(child) = grid.child_at_index(i as i32) {
-                                    child.set_focusable(false);
+                        Err(e) if start == 0 => failed(&ctx.nav, &ctx.server, &e, &fb),
+                        Err(Error::Unauthorized) => screens::session_ended(&ctx.nav, &ctx.server),
+                        Err(_) => {
+                            more_status.set_label("Couldn't load more");
+                            more_status.set_visible(true);
+                            let (more, pages) = (load_more.clone(), pages.clone());
+                            glib::timeout_add_local_once(Duration::from_secs(3), move || {
+                                let m = more.borrow().clone();
+                                if let Some(m) = m
+                                    && !pages.loading.get()
+                                {
+                                    m();
                                 }
+                            });
+                        }
+                        Ok((items, total)) => {
+                            pages.total.set(total);
+                            more_status.set_visible(false);
+                            if start == 0 {
+                                let size = measure_card(&probe);
+                                card_size.set(size);
+                                grid.set_max_columns(columns_that_fit(
+                                    grid.root().map_or(0, |r| r.width()),
+                                    size.0,
+                                ));
                             }
-                            if items.is_empty() {
-                                fb.empty(
-                                    "Nothing here yet",
-                                    "Add media to this library on the server.",
-                                );
-                            }
-                            if more {
-                                content.append(&status_text(&format!(
-                                    "Showing the first {LIBRARY_LIMIT} items."
-                                )));
-                            }
-                            if let Some(first) = grid.child_at_index(0).and_then(|c| c.child()) {
-                                focus_later(&first);
+                            // One splice: the grid lays out once, not once per item.
+                            let new: Vec<glib::BoxedAnyObject> =
+                                items.into_iter().map(glib::BoxedAnyObject::new).collect();
+                            model.splice(model.n_items(), 0, &new);
+                            crate::perf::mark("library_page", &model.n_items().to_string());
+                            if start == 0 {
+                                crate::perf::mark("library_content", &new.len().to_string());
+                                if new.is_empty() {
+                                    fb.empty(
+                                        "Nothing here yet",
+                                        "Add media to this library on the server.",
+                                    );
+                                } else {
+                                    fb.done();
+                                    focus_grid_later(&grid);
+                                }
                             }
                         }
                     }
@@ -1010,13 +1517,87 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
             ));
         }
     ));
+    let weak_fetch = Rc::downgrade(&fetch);
+    *load_more.borrow_mut() = Some(Rc::new(glib::clone!(
+        #[strong]
+        model,
+        move || {
+            if let Some(fetch) = weak_fetch.upgrade() {
+                fetch(u64::from(model.n_items()));
+            }
+        }
+    )));
     if let Some(retry) = fb.retry_button() {
         retry.connect_clicked({
-            let load = load.clone();
-            move |_| load()
+            let fetch = fetch.clone();
+            move |_| fetch(0)
         });
     }
-    load();
+    fetch(0);
+}
+
+/// Room around a card in the grid, for the focus outline and the gap between cards.
+fn set_card_room(card: &gtk::Button) {
+    card.set_margin_start(8);
+    card.set_margin_end(8);
+    card.set_margin_top(14);
+    card.set_margin_bottom(14);
+}
+
+/// GTK makes 32 rows of `max_columns` cards for a grid, so a grid that shows 5 columns gets a
+/// few more than that, not 14.
+fn columns_that_fit(window_width: i32, card_width: i32) -> u32 {
+    if window_width <= 0 || card_width <= 0 {
+        return 14;
+    }
+    let fit = (window_width - 2 * 56 - 24) / (card_width + 24);
+    (fit.max(1) as u32 + 2).min(14)
+}
+
+/// The natural size of a card, in the screen it will be shown in.
+fn measure_card(probe: &gtk::Button) -> (i32, i32) {
+    let (_, w, _, _) = probe.measure(gtk::Orientation::Horizontal, -1);
+    let (_, h, _, _) = probe.measure(gtk::Orientation::Vertical, w);
+    (w, h)
+}
+
+/// Focus on the first card, with the outline, once the grid is on show.
+fn focus_grid_later(grid: &gtk::GridView) {
+    let grid = grid.clone();
+    glib::timeout_add_local_once(Duration::from_millis(80), move || {
+        if let Some(win) = grid.root().and_downcast::<gtk::Window>() {
+            win.set_focus_visible(true);
+        }
+        grid.scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+        let counted = grid.clone();
+        glib::timeout_add_local_once(Duration::from_millis(400), move || {
+            let (mut n, mut mapped) = (0, 0);
+            let mut c = counted.first_child();
+            while let Some(w) = c {
+                n += 1;
+                mapped += i32::from(w.is_mapped());
+                c = w.next_sibling();
+            }
+            let first = counted.first_child().map_or(0, |w| w.width());
+            crate::perf::mark(
+                "grid_children",
+                &format!("{n} mapped={mapped} grid={} first={first}", counted.width()),
+            );
+        });
+    });
+}
+
+fn card_grid() -> gtk::FlowBox {
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .homogeneous(true)
+        .min_children_per_line(1)
+        .max_children_per_line(14)
+        .row_spacing(28)
+        .column_spacing(24)
+        .valign(gtk::Align::Start)
+        .css_classes(["focus-room"])
+        .build()
 }
 
 type OpenFn = Rc<dyn Fn(&Rc<Ctx>, &Item)>;
@@ -1334,9 +1915,10 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
         Some(options),
     );
     if let Some(id) = item.backdrop_id.clone() {
+        let tag = item.backdrop_tag.clone().unwrap_or_default();
         let (ctx, art) = (ctx.clone(), art.downgrade());
         ctx.nav.clone().spawn_on_top(async move {
-            if let (Some(t), Some(p)) = (fetch_backdrop(&ctx, &id).await, art.upgrade()) {
+            if let (Some(t), Some(p)) = (fetch_backdrop(&ctx, &id, &tag).await, art.upgrade()) {
                 p.set_paintable(Some(&t));
                 p.add_css_class("shown");
             }
@@ -1534,7 +2116,6 @@ mod tests {
             year,
             overview: String::new(),
             minutes,
-            has_poster: false,
             is_folder: false,
             ..Default::default()
         }
@@ -1684,20 +2265,30 @@ mod tests {
     fn a_landscape_card_picks_the_widest_picture_it_has() {
         let mut movie = Item {
             kind: "Movie".into(),
-            has_poster: true,
+            poster_tag: Some("t1".into()),
             backdrop_id: Some("b".into()),
+            backdrop_tag: Some("bt".into()),
             ..item("x", None, None)
         };
-        assert_eq!(landscape_art(&movie), Some(("b".into(), Art::Backdrop)));
+        assert_eq!(
+            landscape_art(&movie),
+            Some(("b".into(), "bt".into(), Art::Backdrop))
+        );
         movie.backdrop_id = None;
-        assert_eq!(landscape_art(&movie), Some(("i".into(), Art::Poster)));
+        assert_eq!(
+            landscape_art(&movie),
+            Some(("i".into(), "t1".into(), Art::Poster))
+        );
         let ep = Item {
             kind: "Episode".into(),
             backdrop_id: Some("series".into()),
             ..movie.clone()
         };
-        assert_eq!(landscape_art(&ep), Some(("i".into(), Art::Poster)));
-        movie.has_poster = false;
+        assert_eq!(
+            landscape_art(&ep),
+            Some(("i".into(), "t1".into(), Art::Poster))
+        );
+        movie.poster_tag = None;
         assert_eq!(landscape_art(&movie), None);
     }
 }

@@ -45,6 +45,11 @@ pub async fn shared() -> Rc<Shared> {
         glib::spawn_future_local(async move {
             u.check(false).await;
         });
+        glib::timeout_add_local_once(Duration::from_secs(5), || {
+            glib::spawn_future_local(async {
+                crate::imagecache::trim(&crate::imagecache::dir()).await;
+            });
+        });
     }
     shared
 }
@@ -390,11 +395,9 @@ pub fn server_list(nav: &Rc<Nav>) {
         button.connect_clicked(glib::clone!(
             #[strong]
             nav,
-            #[weak]
-            status,
             #[strong(rename_to = id)]
             server.id,
-            move |_| open_server(&nav, &id, &status)
+            move |_| open_server(&nav, &id)
         ));
         first.get_or_insert_with(|| button.clone());
         rows.append(&button);
@@ -431,6 +434,7 @@ pub fn server_list(nav: &Rc<Nav>) {
         Vec::new(),
         Some(options),
     );
+    crate::perf::mark("server_list", "");
     let focus = first.unwrap_or(add);
     glib::idle_add_local_once(move || {
         focus.grab_focus();
@@ -500,6 +504,7 @@ pub(crate) fn sign_out(nav: &Rc<Nav>, server: &Server) {
             s.session = None;
         }
         nav.shared.save();
+        crate::homecache::forget(&server.id);
         nav.show_list();
     });
 }
@@ -564,32 +569,21 @@ pub(crate) fn session_ended(nav: &Rc<Nav>, server: &Server) {
         s.session = None;
     }
     nav.shared.save();
+    crate::homecache::forget(&server.id);
     sign_in_screen(nav, server, &Error::Unauthorized.describe(&server.name));
 }
 
-/// `ACCT-2`, `ACCT-12`.
-fn open_server(nav: &Rc<Nav>, id: &str, status: &gtk::Label) {
+/// `ACCT-2`, `ACCT-12`: a server with a session opens at once; the home screen checks the
+/// session along with its rows (`PERF-8`).
+fn open_server(nav: &Rc<Nav>, id: &str) {
     let Some(server) = nav.shared.accounts.borrow().find(id).cloned() else {
         return;
     };
-    let Some(session) = server.session.clone() else {
+    if server.session.is_none() {
         sign_in_screen(nav, &server, "");
         return;
-    };
-    status.set_label(&format!("Checking {}…", server.name));
-    let (nav, status) = (nav.clone(), status.clone());
-    nav.clone().spawn(async move {
-        match nav
-            .shared
-            .client
-            .check_session(&server.address, &session.token)
-            .await
-        {
-            Ok(()) => crate::browse::home(&nav, &server),
-            Err(Error::Unauthorized) => session_ended(&nav, &server),
-            Err(e) => status.set_label(&e.describe(&server.name)),
-        }
-    });
+    }
+    crate::browse::home(nav, &server);
 }
 
 // --- Adding a server (ACCT-5 to ACCT-8) ----------------------------------------------

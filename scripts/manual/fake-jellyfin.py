@@ -8,10 +8,13 @@ Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
+DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; paged with
+startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/extra-rows makes Next Up and Latest answer with titles.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
 drop-now (a stream request is cut at once and a running one at its next chunk; remove the file to let streams through), transcode (PlaybackInfo
-answers with a TranscodingUrl for the HLS files in DIR/hls/; it also does when the request caps MaxStreamingBitrate below video.mkv's bitrate)."""
-import http.server, json, os, re, struct, sys, time, urllib.parse, zlib
+answers with a TranscodingUrl for the HLS files in DIR/hls/; it also does when the request caps MaxStreamingBitrate below video.mkv's bitrate).
+"""
+import functools, http.server, json, os, re, struct, sys, time, urllib.parse, zlib
 
 d = d_dir = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
@@ -43,7 +46,8 @@ NO_BACKDROP = {"t2", "t5"}
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
 
-def png(r, g, b, w=200, h=300):
+@functools.lru_cache(maxsize=None)
+def png(r, g, b, w=400, h=600):
     # A flat poster with lighter bands, as a valid PNG.
     rows = b""
     for y in range(h):
@@ -82,6 +86,14 @@ def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie")
                          "Played": ticks > 0.9 * (mins or 1) * 600_000_000}
     return d
 
+
+
+def knob(name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -163,6 +175,9 @@ class H(http.server.BaseHTTPRequestHandler):
             with open(os.path.join(d, "bodies"), "a") as f:
                 f.write(f"{self.path} {body}\n")
         p = self.path.split("?")[0]
+        pause = knob("poster-latency" if p.endswith("/Images/Primary") else "latency")
+        if pause:
+            time.sleep(int(pause) / 1000)
         if p == "/System/Info/Public":
             self.reply(200, {"Id": "fake1", "ServerName": "Fake Jelly"})
         elif p == "/QuickConnect/Enabled":
@@ -191,6 +206,10 @@ class H(http.server.BaseHTTPRequestHandler):
                     if "UserData" not in it and os.path.exists(os.path.join(d, "resume-progress")):
                         it["UserData"] = {"PlaybackPositionTicks": it["RunTimeTicks"] * (n + 1) // 6, "Played": False}
                 self.reply(200, {"Items": items, "TotalRecordCount": 4})
+        elif p == "/Shows/NextUp":
+            self.reply(200, {"Items": [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[4:7], 4)] if os.path.exists(os.path.join(d, "extra-rows")) else [], "TotalRecordCount": 3})
+        elif p == "/Items/Latest":
+            self.reply(200, [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[8:14], 8)] if os.path.exists(os.path.join(d, "extra-rows")) else [])
         elif p == "/Items":
             if os.path.exists(os.path.join(d, "slow-items")):
                 time.sleep(3)
@@ -212,8 +231,18 @@ class H(http.server.BaseHTTPRequestHandler):
                 elif i in SERIES:
                     self.reply(200, {"Items": [item(i, SERIES[i][0], folder=True, kind="Series")], "TotalRecordCount": 1})
                 else:
-                    t, y, m = TITLES[int(i[1:])]
+                    t, y, m = TITLES[int(i[1:]) % len(TITLES)]
                     self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
+            elif knob("count"):
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                total = int(knob("count"))
+                start = int(q.get("startIndex", ["0"])[0])
+                limit = int(q.get("limit", [str(total)])[0])
+                items = []
+                for n in range(start, min(total, start + limit)):
+                    t, y, m = TITLES[n % len(TITLES)]
+                    items.append(item("t%d" % n, "%s %05d" % (t, n), y, m))
+                self.reply(200, {"Items": items, "TotalRecordCount": total, "StartIndex": start})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
                 items += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items()]
