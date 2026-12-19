@@ -22,16 +22,16 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `KEY-8`: press `Shift+N` and `Shift+P` on a keyboard, and the next and previous keys on a CEC remote, while an episode plays.
 - `KEY-9`: try a CEC remote on a Steam Machine (`wev` for the key names).
 - `ACCT-5`, `ACCT-6`: list servers from a real discovery reply on a LAN.
-- `ACCT-10`: Quick Connect against a real Jellyfin server (also the code-expiry status).
+- `ACCT-10`: the status a real Jellyfin gives for an expired Quick Connect code (the rest is verified against a real server by `scripts/manual/real-jellyfin.sh`).
 - `ACCT-18`: the Steam+X keyboard chord in Game Mode on a Deck.
 - `INT-44`: a successful https session.
 - `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
 - `PKG-8`, `PKG-13`, `PKG-14`, `KEY-10`: run the installer on a Deck against a real Steam (the shortcut and art show, Steam closes and restarts, the layout is listed and each button reaches its key).
 - `WIN-7`: fullscreen under gamescope in Game Mode on a Steam Machine and a Deck (the aspect ratio fills the screen).
-- `BRW-5`, `BRW-6`: drive the 401 and unreachable paths and the cancel through the browse screens.
+- `BRW-5`, `BRW-6`: drive the unreachable path and the cancel through the browse screens (the 401 at sign-in is driven against a real server).
 - `UPD-7`: add a step to `scripts/manual/steam-install.sh`: a rerun of the installer after the app swapped its own AppImage is `already installed`.
 - `UPD-8`: restart through Steam on a Steam Machine (Steam keeps tracking the new copy).
-- `PLAY-2`, `PLAY-6`, `PLAY-7`, `BRW-7`, `BRW-8`: play from a real Jellyfin server: a direct play, a transcoded (HLS) title, an external subtitle file, the watched state after the end, a series from a real library.
+- `BRW-9`, `STRM-8`, `PLAY-5` on an item with a bitmap subtitle: `scripts/manual/real-jellyfin.sh` has no PGS file and does not drive mark watched; the HEVC title, the unicode title and a title with no image are in its library but not yet played or checked by it.
 - `PLAY-3`: hardware decoding (`hwdec-current`), sound and the 5 s first-frame time on a Steam Machine and a Deck; the same from the AppImage (`PKG-16`).
 - `PLAY-10`: a file that fails midway keeps its position and offers `Try again`.
 
