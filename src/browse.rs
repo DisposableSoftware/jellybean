@@ -431,6 +431,10 @@ impl Ctx {
             .child(&col)
             .css_classes(["card"])
             .build();
+        if landscape {
+            // A grid hands a card the whole cell; the picture would be cropped to 3:1.
+            button.set_halign(gtk::Align::Start);
+        }
         button.connect_clicked(move |_| open());
         if let Some(hook) = self.on_focus.borrow().clone() {
             let focus = gtk::EventControllerFocus::new();
