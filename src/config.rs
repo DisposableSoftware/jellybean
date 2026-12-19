@@ -28,6 +28,8 @@ pub struct Config {
     pub check_updates: bool,
     /// `[window] fullscreen` (`CONF-9`, `WIN-7`).
     pub fullscreen: Fullscreen,
+    /// `[playback] max_bitrate` in Mbps, 0 for no limit (`CONF-10`, `STRM-6`).
+    pub max_bitrate_mbps: u32,
     /// Overrides from `keybindings.ini`; see `keys::BINDINGS` for names and defaults.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -39,6 +41,7 @@ impl Default for Config {
             height: 720,
             fullscreen: Fullscreen::Auto,
             check_updates: true,
+            max_bitrate_mbps: 0,
             keybindings: HashMap::new(),
         }
     }
@@ -88,7 +91,25 @@ impl Config {
         if let Ok(v) = kf.boolean("updates", "check") {
             cfg.check_updates = v;
         }
+        if let Ok(v) = kf.string("playback", "max_bitrate") {
+            cfg.max_bitrate_mbps = parse_max_bitrate(&v);
+        }
         cfg
+    }
+}
+
+/// `[playback] max_bitrate`: whole Mbps from 0 to 1000; anything else is warned about and
+/// means no limit (`STRM-6`).
+pub fn parse_max_bitrate(v: &str) -> u32 {
+    match v.trim().parse::<f64>() {
+        Ok(n) if n >= 0.0 => n.min(1000.0) as u32,
+        _ => {
+            glib::g_warning!(
+                "jellybean",
+                "config.ini: max_bitrate '{v}' is not a number of Mbps, using 0"
+            );
+            0
+        }
     }
 }
 
@@ -205,9 +226,24 @@ mod tests {
         );
         assert!(!cfg.check_updates, "[updates] check = false");
         assert!(Config::default().check_updates, "on by default");
+        assert_eq!(Config::default().max_bitrate_mbps, 0);
         assert_eq!(cfg.keybindings["quit"], ["<Ctrl>q", "<Ctrl><Shift>q"]);
         assert!(cfg.keybindings["new-window"].is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn max_bitrate_is_whole_mbps_zero_for_none() {
+        assert_eq!(parse_max_bitrate("8"), 8);
+        assert_eq!(parse_max_bitrate(" 12.5 "), 12);
+        assert_eq!(parse_max_bitrate("0"), 0);
+        assert_eq!(parse_max_bitrate("5000"), 1000, "clamped");
+        assert_eq!(parse_max_bitrate("-3"), 0);
+        assert_eq!(parse_max_bitrate("fast"), 0);
+        let kf = glib::KeyFile::new();
+        kf.load_from_data("[playback]\nmax_bitrate=20\n", glib::KeyFileFlags::NONE)
+            .unwrap();
+        assert_eq!(Config::from_keyfile(&kf).max_bitrate_mbps, 20);
     }
 
     #[test]

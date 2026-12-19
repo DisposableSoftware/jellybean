@@ -736,3 +736,107 @@ fn a_search_asks_for_matching_titles_series_and_episodes_with_the_term_escaped()
     }
     assert!(req.auth.contains("Token=\"tok\""));
 }
+
+#[test]
+fn playback_info_sends_the_bitrate_cap() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, DIRECT)])]);
+    let c = Client::new("dev");
+    let capped = PlaybackRequest {
+        max_bitrate: Some(8_000_000),
+        ..PlaybackRequest::default()
+    };
+    run(c.playback_info_for(&f.address, "tok", "u1", "it1", &capped)).unwrap();
+    run(c.playback_info(&f.address, "tok", "u1", "it1", 0)).unwrap();
+    let reqs = f.reqs.lock().unwrap().clone();
+    let body: Value = serde_json::from_str(&reqs[0].body).unwrap();
+    assert_eq!(body["MaxStreamingBitrate"], 8_000_000);
+    assert_eq!(body["DeviceProfile"]["MaxStreamingBitrate"], 8_000_000);
+    let none: Value = serde_json::from_str(&reqs[1].body).unwrap();
+    assert!(
+        none.get("MaxStreamingBitrate").is_none(),
+        "no cap, no field"
+    );
+    assert_eq!(none["DeviceProfile"]["MaxStreamingBitrate"], 1_000_000_000);
+}
+
+#[test]
+fn playback_info_sends_the_chosen_streams() {
+    crate::test_support::warm_up();
+    let f = fake(&[("POST /Items/it1/PlaybackInfo", &[(200, TRANSCODE)])]);
+    let c = Client::new("dev");
+    let req = PlaybackRequest {
+        start_ticks: 600_000_000,
+        audio: Some(2),
+        subtitle: Some(Some(5)),
+        ..PlaybackRequest::default()
+    };
+    run(c.playback_info_for(&f.address, "tok", "u1", "it1", &req)).unwrap();
+    let off = PlaybackRequest {
+        subtitle: Some(None),
+        ..PlaybackRequest::default()
+    };
+    run(c.playback_info_for(&f.address, "tok", "u1", "it1", &off)).unwrap();
+    let reqs = f.reqs.lock().unwrap().clone();
+    let a: Value = serde_json::from_str(&reqs[0].body).unwrap();
+    assert_eq!(a["AudioStreamIndex"], 2);
+    assert_eq!(a["SubtitleStreamIndex"], 5);
+    assert_eq!(a["StartTimeTicks"], 600_000_000);
+    let b: Value = serde_json::from_str(&reqs[1].body).unwrap();
+    assert_eq!(b["SubtitleStreamIndex"], -1, "off is -1");
+    assert!(b.get("AudioStreamIndex").is_none());
+}
+
+#[test]
+fn a_transcode_request_leaves_bitmap_subtitles_to_the_server() {
+    let formats = |p: &Value, method: &str| -> Vec<String> {
+        p["SubtitleProfiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["Method"] == method)
+            .map(|s| s["Format"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let direct = profile(None, false);
+    assert!(formats(&direct, "Embed").contains(&"pgssub".to_owned()));
+    let xcode = profile(None, true);
+    for bitmap in ["pgssub", "dvdsub", "dvbsub"] {
+        for method in ["Embed", "External"] {
+            assert!(
+                !formats(&xcode, method).contains(&bitmap.to_owned()),
+                "{bitmap} {method}"
+            );
+        }
+    }
+    assert!(
+        formats(&xcode, "External").contains(&"srt".to_owned()),
+        "text stays deliverable"
+    );
+    assert!(formats(&xcode, "Embed").is_empty());
+    assert!(is_bitmap_subtitle("PGSSUB") && is_bitmap_subtitle("hdmv_pgs_subtitle"));
+    assert!(!is_bitmap_subtitle("subrip") && !is_bitmap_subtitle("ass"));
+}
+
+#[test]
+fn a_transcode_counts_a_delivered_text_subtitle_as_a_file() {
+    let v: Value = serde_json::from_str(
+        r#"{"PlaySessionId":"p","MediaSources":[{"Id":"m","TranscodingUrl":"/videos/i/master.m3u8","MediaStreams":[
+ {"Index":3,"Type":"Subtitle","Codec":"subrip","IsExternal":false,"DeliveryMethod":"External","DeliveryUrl":"/Videos/i/m/Subtitles/3/0/Stream.srt"}]}]}"#,
+    )
+    .unwrap();
+    let info = parse_play_info("http://s", "i", &v).unwrap();
+    assert_eq!(
+        info.streams[0].external_url.as_deref(),
+        Some("http://s/Videos/i/m/Subtitles/3/0/Stream.srt")
+    );
+    let direct = DIRECT.replace(
+        "\"IsExternal\":true",
+        "\"IsExternal\":false,\"DeliveryMethod\":\"External\"",
+    );
+    let info = parse_play_info("http://s", "i", &serde_json::from_str(&direct).unwrap()).unwrap();
+    assert!(
+        info.streams[2].external_url.is_none(),
+        "a direct play keeps its embedded track"
+    );
+}

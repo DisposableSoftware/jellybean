@@ -72,6 +72,7 @@ const FORMAT_NODE_ARRAY: c_int = 7;
 const EV_SHUTDOWN: c_int = 1;
 const EV_COMMAND_REPLY: c_int = 5;
 const EV_END_FILE: c_int = 7;
+const EV_PLAYBACK_RESTART: c_int = 21;
 const EV_FILE_LOADED: c_int = 8;
 const EV_PROPERTY_CHANGE: c_int = 22;
 const EV_NONE: c_int = 0;
@@ -165,6 +166,8 @@ pub enum Value {
 #[derive(Debug, PartialEq)]
 pub enum Event {
     FileLoaded,
+    /// Playback (re)started after a load or a seek: the first frame is ready.
+    PlaybackRestart,
     /// The answer to a `command_async` made with this id: 0 or an error code.
     Reply(u64, i32),
     EndFile(EndReason),
@@ -344,8 +347,9 @@ impl Mpv {
 
     pub fn observe(&self, name: &str, id: u64) {
         let format = match name {
-            "pause" | "paused-for-cache" | "eof-reached" => FORMAT_FLAG,
-            "track-list/count" => FORMAT_INT64,
+            "pause" | "paused-for-cache" | "eof-reached" | "vo-configured" | "seeking"
+            | "core-idle" => FORMAT_FLAG,
+            "track-list/count" | "cache-buffering-state" => FORMAT_INT64,
             "time-pos" | "duration" => FORMAT_DOUBLE,
             _ => FORMAT_STRING,
         };
@@ -361,6 +365,7 @@ impl Mpv {
             EV_NONE => return None,
             EV_SHUTDOWN => Event::Shutdown,
             EV_FILE_LOADED => Event::FileLoaded,
+            EV_PLAYBACK_RESTART => Event::PlaybackRestart,
             EV_COMMAND_REPLY => Event::Reply(ev.reply_userdata, ev.error),
             EV_END_FILE => {
                 // SAFETY: an end-file event carries an mpv_event_end_file.

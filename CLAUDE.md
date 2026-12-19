@@ -58,11 +58,12 @@ scripts/manual/self-update.sh  the real AppImage updates itself from a fake rele
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
 src/browse.rs      home, search, library, series, season and title screens, cards, poster workers   BRW-1 to BRW-10, LOOK-13 to LOOK-18
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
-src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports  PLAY-1 to PLAY-11 KEY-8, LOOK-20
+src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
 src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
+scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, bitrate cap) and start-up times  STRM
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)

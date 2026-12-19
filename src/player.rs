@@ -2,7 +2,10 @@
 //! Jellyfin server says how to play, and the playback keys act on it.
 
 use crate::accounts::Server;
-use crate::jellyfin::{Error, Item, PlayInfo, Report, ReportKind, StreamKind};
+use crate::jellyfin::{
+    Error, Item, PlayInfo, PlayMethod, PlaybackRequest, Report, ReportKind, StreamKind,
+    is_bitmap_subtitle,
+};
 use crate::mpv::{EndReason, Event, Mpv, Value, WatchGuard};
 use crate::screens::{self, Nav};
 use crate::{keys, tracks};
@@ -78,6 +81,18 @@ pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
         ("sub-auto", "no"),
         ("audio-file-auto", "no"),
         ("audio-display", "no"),
+        // The network and the cache (`STRM-3`, `STRM-9`).
+        ("network-timeout", "10"),
+        (
+            "stream-lavf-o",
+            "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4",
+        ),
+        ("cache", "yes"),
+        ("demuxer-readahead-secs", "30"),
+        ("demuxer-max-bytes", "150MiB"),
+        ("demuxer-max-back-bytes", "50MiB"),
+        ("cache-pause-wait", "3"),
+        ("video-sync", "audio"),
     ]
 }
 
@@ -97,7 +112,113 @@ pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, St
         o.push(("terminal".into(), "yes".into()));
         o.push(("msg-level".into(), format!("all={level}")));
     }
+    // `JELLYBEAN_MPV_OPTS="name=value;name=value"`: more options, for trying settings.
+    if let Some(more) = env("JELLYBEAN_MPV_OPTS") {
+        for pair in more.split(';') {
+            if let Some((k, v)) = pair.split_once('=') {
+                o.push((k.trim().to_owned(), v.trim().to_owned()));
+            }
+        }
+    }
     o
+}
+
+/// How many times a lost connection is retried, and how long to wait between tries
+/// (`STRM-4`).
+pub const RETRIES: u32 = 3;
+pub const RETRY_DELAY: Duration = Duration::from_secs(2);
+/// Waiting with no data for this long counts as a lost connection (`STRM-4`).
+pub const STALL_LIMIT: Duration = Duration::from_secs(30);
+/// A seek that has not landed after this long shows `Buffering` (`STRM-2`).
+pub const SEEK_BUFFERING: Duration = Duration::from_millis(400);
+/// Seek keys closer together than this jump by keyframes, so the video follows (`STRM-5`).
+pub const SEEK_BURST: Duration = Duration::from_millis(500);
+
+/// What the player is waiting for, and so what the line over the video says (`STRM-2`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wait {
+    pub reconnecting: bool,
+    /// A frame has been ready since the last load.
+    pub frame_ready: bool,
+    /// The load is the new stream of a track change, not the start of a title.
+    pub reloading: bool,
+    pub paused_for_cache: bool,
+    pub cache_percent: Option<i64>,
+    /// How long the last seek has been waiting to land.
+    pub seeking_for: Option<Duration>,
+    pub failed: bool,
+}
+
+pub fn wait_line(w: &Wait) -> Option<String> {
+    if w.failed {
+        None
+    } else if w.reconnecting {
+        Some("Reconnecting…".into())
+    } else if !w.frame_ready {
+        Some(
+            if w.reloading {
+                "Buffering"
+            } else {
+                "Starting…"
+            }
+            .into(),
+        )
+    } else if w.paused_for_cache {
+        Some(match w.cache_percent {
+            Some(p) if (0..100).contains(&p) => format!("Buffering {p}%"),
+            _ => "Buffering".into(),
+        })
+    } else if w.seeking_for.is_some_and(|d| d >= SEEK_BUFFERING) {
+        Some("Buffering".into())
+    } else {
+        None
+    }
+}
+
+/// Whether the wait has gone on long enough to count as a lost connection (`STRM-4`).
+pub fn stalled(waiting_for: Option<Duration>) -> bool {
+    waiting_for.is_some_and(|d| d >= STALL_LIMIT)
+}
+
+/// A file that ends this long before its length was cut off by the network, not finished
+/// (`STRM-4`).
+pub const EARLY_END_SECONDS: f64 = 30.0;
+
+pub fn ended_early(position: f64, duration: f64) -> bool {
+    duration > 0.0 && position + EARLY_END_SECONDS < duration
+}
+
+/// Whether a failure is the network's, so a retry can help (`STRM-4`); the others (no sound
+/// or video output, an unknown format) end at the error screen.
+pub fn worth_retrying(code: i32) -> bool {
+    !matches!(code, -17..=-14)
+}
+
+/// `[playback] max_bitrate` in bits per second for `PlaybackInfo`; none for no limit
+/// (`STRM-6`).
+pub fn max_bitrate_bps(mbps: u32) -> Option<i64> {
+    (mbps > 0).then(|| i64::from(mbps) * 1_000_000)
+}
+
+/// Whether a track change needs a new stream from the server: a transcode has only the
+/// tracks the server put in it (`STRM-7`).
+pub fn track_change_reloads(method: PlayMethod) -> bool {
+    method == PlayMethod::Transcode
+}
+
+/// Where a seek key aims: from the target of an earlier key that has not landed, else from
+/// the position (`STRM-5`).
+pub fn seek_base(pending: Option<f64>, position: f64) -> f64 {
+    pending.unwrap_or(position)
+}
+
+/// A seek in a quick burst of keys jumps to keyframes (`STRM-5`).
+pub fn seek_mode(since_last_seek: Option<Duration>) -> &'static str {
+    if since_last_seek.is_some_and(|d| d < SEEK_BURST) {
+        "absolute+keyframes"
+    } else {
+        "absolute"
+    }
 }
 
 /// Where `Resume` starts: the saved position of a title that is not watched, and nothing
@@ -205,6 +326,40 @@ pub fn hint_texts(label: &dyn Fn(&str) -> Option<String>) -> Vec<String> {
     ]
 }
 
+/// The `JELLYBEAN_TIMING` test hook (`STRM-1`): `timing <event> <ms since Play>` on stderr.
+struct Timing {
+    on: bool,
+    t0: Cell<Instant>,
+    frame: Cell<bool>,
+}
+
+impl Timing {
+    fn new() -> Self {
+        Self {
+            on: std::env::var_os("JELLYBEAN_TIMING").is_some_and(|v| !v.is_empty()),
+            t0: Cell::new(Instant::now()),
+            frame: Cell::new(false),
+        }
+    }
+
+    fn restart(&self) {
+        self.t0.set(Instant::now());
+        self.frame.set(false);
+    }
+
+    fn mark(&self, what: &str) {
+        if self.on {
+            eprintln!("timing {what} {}", self.t0.get().elapsed().as_millis());
+        }
+    }
+
+    fn first(&self, what: &str) {
+        if !self.frame.replace(true) {
+            self.mark(what);
+        }
+    }
+}
+
 pub struct Player {
     mpv: RefCell<Mpv>,
     area: gtk::GLArea,
@@ -232,6 +387,20 @@ pub struct Player {
     closed: Cell<bool>,
     inhibit: Cell<u32>,
     last_report: Cell<Instant>,
+    timing: Timing,
+    busy: gtk::Box,
+    busy_label: gtk::Label,
+    spinner: gtk::Spinner,
+    wait: Cell<Wait>,
+    waiting_since: Cell<Option<Instant>>,
+    seeking_since: Cell<Option<Instant>>,
+    seek_target: Cell<Option<f64>>,
+    last_seek: Cell<Option<Instant>>,
+    seek_report_due: Cell<Option<Instant>>,
+    retries: Cell<u32>,
+    retry_from: Cell<f64>,
+    handled: Cell<bool>,
+    transcoding: Cell<bool>,
     audio: Cell<Option<i64>>,
     subtitle: Cell<Option<i64>>,
     on_close: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -370,14 +539,32 @@ pub fn play(
         .css_classes(["player-overlay", "player-note"])
         .build();
     layers.add_overlay(&note);
+    let spinner = gtk::Spinner::builder().spinning(true).build();
+    let busy_label = gtk::Label::new(None);
+    let busy = gtk::Box::builder()
+        .spacing(14)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .can_target(false)
+        .css_classes(["player-overlay", "player-note"])
+        .build();
+    busy.append(&spinner);
+    busy.append(&busy_label);
+    layers.add_overlay(&busy);
 
     let options = mpv_options_with(&|k| std::env::var(k).ok());
     let options: Vec<(&str, &str)> = options
         .iter()
         .map(|(k, v)| (k.as_str(), v.as_str()))
         .collect();
+    let init_started = Instant::now();
     let mpv = match Mpv::new(&options) {
-        Ok(m) => m,
+        Ok(m) => {
+            if std::env::var_os("JELLYBEAN_TIMING").is_some_and(|v| !v.is_empty()) {
+                eprintln!("timing mpv-init {}", init_started.elapsed().as_millis());
+            }
+            m
+        }
         Err(e) => {
             layers.add_overlay(&error_box(nav, &display_title(item), &e, None));
             nav.push(&layers, Vec::new(), Vec::new(), None);
@@ -411,13 +598,34 @@ pub fn play(
         closed: Cell::new(false),
         inhibit: Cell::new(0),
         last_report: Cell::new(Instant::now()),
+        timing: Timing::new(),
+        busy,
+        busy_label,
+        spinner,
+        wait: Cell::new(Wait::default()),
+        waiting_since: Cell::new(None),
+        seeking_since: Cell::new(None),
+        seek_target: Cell::new(None),
+        last_seek: Cell::new(None),
+        seek_report_due: Cell::new(None),
+        retries: Cell::new(0),
+        retry_from: Cell::new(0.0),
+        handled: Cell::new(false),
+        transcoding: Cell::new(false),
         audio: Cell::new(None),
         subtitle: Cell::new(None),
         on_close: RefCell::new(Some(Box::new(on_close))),
         nav: nav.clone(),
         server: server.clone(),
     });
-    for name in ["time-pos", "duration", "pause", "track-list/count"] {
+    for name in [
+        "time-pos",
+        "duration",
+        "pause",
+        "track-list/count",
+        "paused-for-cache",
+        "cache-buffering-state",
+    ] {
         player.mpv.borrow().observe(name, 1);
     }
     let weak = Rc::downgrade(&player);
@@ -474,6 +682,7 @@ pub fn play(
     CURRENT.with(|c| *c.borrow_mut() = Some(player.clone()));
     nav.shared.updater.set_playing(true);
     nav.push(&layers, Vec::new(), Vec::new(), None);
+    player.update_wait();
     nav.spawn_on_top(glib::clone!(
         #[strong]
         player,
@@ -496,27 +705,66 @@ pub fn play(
 
 impl Player {
     async fn start(self: &Rc<Self>, start_seconds: f64) {
+        self.start_with(start_seconds, false).await;
+    }
+
+    /// Asks the server how to play, then loads it. `keep_tracks` keeps the audio and
+    /// subtitle choice (a retry, a track change) instead of taking the server's.
+    async fn start_with(self: &Rc<Self>, start_seconds: f64, keep_tracks: bool) {
         let Some(session) = self.server.session.clone() else {
             return;
         };
+        self.timing.restart();
+        self.handled.set(false);
+        self.seek_target.set(None);
+        self.seeking_since.set(None);
+        self.set_wait(|w| {
+            w.frame_ready = false;
+            w.paused_for_cache = false;
+            w.cache_percent = None;
+        });
+        self.update_wait();
         let client = &self.nav.shared.client;
-        let ticks = (start_seconds * TICKS) as i64;
         let item_id = self.item.borrow().id.clone();
-        let info = client
-            .playback_info(
-                &self.server.address,
-                &session.token,
-                &session.user_id,
-                &item_id,
-                ticks,
-            )
-            .await;
-        match info {
+        let mut req = PlaybackRequest {
+            start_ticks: (start_seconds * TICKS) as i64,
+            max_bitrate: max_bitrate_bps(crate::config::get().max_bitrate_mbps),
+            audio: keep_tracks.then(|| self.audio.get()).flatten(),
+            subtitle: keep_tracks.then(|| self.subtitle.get()),
+            transcode: keep_tracks && self.transcoding.get(),
+        };
+        let mut result = self.ask(&session, &item_id, &req).await;
+        if let Ok(info) = &result
+            && info.method == PlayMethod::Transcode
+            && !req.transcode
+        {
+            // A bitmap subtitle cannot be switched on inside a transcode: ask again so the
+            // server burns it into the picture (`STRM-8`).
+            let (audio, subtitle) = if keep_tracks {
+                (self.audio.get(), self.subtitle.get())
+            } else {
+                tracks::first_choice(info)
+            };
+            let bitmap = subtitle
+                .and_then(|i| info.streams.iter().find(|s| s.index == i))
+                .is_some_and(|s| is_bitmap_subtitle(&s.codec));
+            if bitmap {
+                req.transcode = true;
+                req.audio = audio;
+                req.subtitle = Some(subtitle);
+                result = self.ask(&session, &item_id, &req).await;
+            }
+        }
+        match result {
             Ok(info) => {
+                self.timing.mark("info");
                 let header = client.auth_header(Some(&session.token));
-                let (audio, subtitle) = tracks::first_choice(&info);
-                self.audio.set(audio);
-                self.subtitle.set(subtitle);
+                if !keep_tracks {
+                    let (audio, subtitle) = tracks::first_choice(&info);
+                    self.audio.set(audio);
+                    self.subtitle.set(subtitle);
+                }
+                self.transcoding.set(info.method == PlayMethod::Transcode);
                 let loaded = self.load(&info, &header, start_seconds);
                 *self.info.borrow_mut() = Some(info);
                 if let Err(e) = loaded {
@@ -524,20 +772,151 @@ impl Player {
                 }
             }
             Err(Error::Unauthorized) => screens::session_ended(&self.nav, &self.server),
-            Err(e) => self.fail(&e.describe(&self.server.name)),
+            Err(e) => {
+                let reason = e.describe(&self.server.name);
+                if self.wait.get().reconnecting {
+                    self.lost();
+                } else {
+                    self.fail(&reason);
+                }
+            }
         }
     }
 
     fn load(&self, info: &PlayInfo, header: &str, start_seconds: f64) -> Result<(), String> {
         let mpv = self.mpv.borrow();
         set_auth_header(&mpv, header)?;
-        let start = format!("start={start_seconds:.3}");
-        let opts = if start_seconds > 0.0 {
-            start.as_str()
+        let mut opts = Vec::new();
+        if start_seconds > 0.0 {
+            opts.push(format!("start={start_seconds:.3}"));
+        }
+        if self.paused.get() {
+            opts.push("pause=yes".to_owned());
+        }
+        self.timing.mark("loadfile");
+        mpv.command_async(
+            LOAD,
+            &["loadfile", &info.url, "replace", "-1", &opts.join(",")],
+        )
+    }
+
+    async fn ask(
+        &self,
+        session: &crate::accounts::Session,
+        item_id: &str,
+        req: &PlaybackRequest,
+    ) -> Result<PlayInfo, Error> {
+        self.nav
+            .shared
+            .client
+            .playback_info_for(
+                &self.server.address,
+                &session.token,
+                &session.user_id,
+                item_id,
+                req,
+            )
+            .await
+    }
+
+    fn set_wait(&self, f: impl FnOnce(&mut Wait)) {
+        let mut w = self.wait.get();
+        f(&mut w);
+        self.wait.set(w);
+    }
+
+    /// Shows or hides the spinner and its line (`STRM-2`), and times how long the wait has
+    /// gone on (`STRM-4`).
+    fn update_wait(&self) {
+        let mut w = self.wait.get();
+        w.seeking_for = self.seeking_since.get().map(|t| t.elapsed());
+        w.failed = self.error.borrow().is_some();
+        match wait_line(&w) {
+            Some(line) => {
+                if self.busy_label.label() != line {
+                    self.timing.mark(&format!("line:{line}"));
+                }
+                self.busy_label.set_label(&line);
+                self.busy.set_visible(true);
+                self.spinner.set_spinning(true);
+                if w.reconnecting {
+                    self.waiting_since.set(None);
+                } else if self.waiting_since.get().is_none() {
+                    self.waiting_since.set(Some(Instant::now()));
+                }
+            }
+            None => {
+                self.busy.set_visible(false);
+                self.spinner.set_spinning(false);
+                self.waiting_since.set(None);
+            }
+        }
+    }
+
+    /// libmpv failed with `code` (`STRM-4`): a network failure after the video started is
+    /// retried; the rest goes to the error screen (`PLAY-10`).
+    fn trouble(self: &Rc<Self>, code: i32) {
+        if self.handled.replace(true) {
+            return;
+        }
+        if worth_retrying(code) && (self.started.get() || self.wait.get().reconnecting) {
+            self.lost();
         } else {
-            ""
-        };
-        mpv.command_async(LOAD, &["loadfile", &info.url, "replace", "-1", opts])
+            self.fail(&mpv_failure_reason(code));
+        }
+    }
+
+    /// The connection is gone: tell the server, wait, and ask again from where the video
+    /// was, up to `RETRIES` times; then the error screen (`STRM-4`).
+    fn lost(self: &Rc<Self>) {
+        let tried = self.retries.get();
+        if tried >= RETRIES {
+            self.fail(&format!("The connection to {} was lost", self.server.name));
+            return;
+        }
+        self.timing.mark("lost");
+        self.retries.set(tried + 1);
+        let from = seek_base(self.seek_target.get(), self.position.get());
+        self.retry_from.set(from);
+        if self.started.replace(false)
+            && let Some(report) = self.report_for(false, from)
+        {
+            self.send_stopped(report, None);
+        }
+        let _ = self.mpv.borrow().command_async(0, &["stop"]);
+        *self.info.borrow_mut() = None;
+        self.update_inhibit();
+        self.set_wait(|w| {
+            w.reconnecting = true;
+            w.frame_ready = false;
+        });
+        self.update_wait();
+        let me = self.clone();
+        self.nav.spawn_on_top(async move {
+            glib::timeout_future(RETRY_DELAY).await;
+            if me.closed.get() || me.error.borrow().is_some() {
+                return;
+            }
+            me.start_with(from, true).await;
+        });
+    }
+
+    /// A track change in a transcode: the server makes a new stream with the chosen audio
+    /// and subtitles, from where the video is (`STRM-7`).
+    fn reload(self: &Rc<Self>) {
+        let from = seek_base(self.seek_target.get(), self.position.get());
+        if self.started.replace(false)
+            && let Some(report) = self.report_for(false, from)
+        {
+            self.send_stopped(report, None);
+        }
+        self.update_inhibit();
+        *self.info.borrow_mut() = None;
+        self.set_wait(|w| w.reloading = true);
+        let me = self.clone();
+        self.nav.spawn_on_top(async move {
+            me.start_with(from, true).await;
+        });
     }
 
     /// The error screen (`PLAY-10`). The server hears that playback failed when it had
@@ -546,6 +925,7 @@ impl Player {
         if self.error.borrow().is_some() {
             return;
         }
+        self.timing.mark("fail");
         if self.started.replace(false)
             && let Some(report) = self.report_for(true, self.position.get())
         {
@@ -568,12 +948,15 @@ impl Player {
         );
         self.layers.add_overlay(&b);
         *self.error.borrow_mut() = Some(b);
+        self.set_wait(|w| w.reconnecting = false);
+        self.update_wait();
     }
 
     fn retry(self: &Rc<Self>) {
         if let Some(b) = self.error.borrow_mut().take() {
             self.layers.remove_overlay(&b);
         }
+        self.retries.set(0);
         let from = if self.position.get() >= RESUME_MIN_SECONDS {
             self.position.get()
         } else {
@@ -593,22 +976,35 @@ impl Player {
             match ev {
                 Event::Property(name, value) => self.property(&name, value),
                 Event::FileLoaded => {
+                    self.timing.mark("loaded");
                     self.started.set(true);
                     self.add_external_subtitles();
                     self.apply_tracks();
                     self.update_inhibit();
                     self.report(ReportKind::Start);
                 }
-                Event::Reply(LOAD, code) if code < 0 => {
-                    self.fail(&mpv_failure_reason(code));
+                Event::PlaybackRestart => {
+                    self.timing.mark("restart");
+                    self.set_wait(|w| {
+                        w.frame_ready = true;
+                        w.reconnecting = false;
+                        w.reloading = false;
+                    });
+                    self.seeking_since.set(None);
+                    self.seek_target.set(None);
+                    self.update_wait();
+                }
+                Event::Reply(LOAD, code) if code < 0 => self.trouble(code),
+                Event::EndFile(EndReason::Eof)
+                    if ended_early(self.position.get(), self.duration.get()) =>
+                {
+                    self.trouble(-13);
                 }
                 Event::EndFile(EndReason::Eof) => {
                     self.ended.set(true);
                     self.go(1, true);
                 }
-                Event::EndFile(EndReason::Error(code)) => {
-                    self.fail(&mpv_failure_reason(code));
-                }
+                Event::EndFile(EndReason::Error(code)) => self.trouble(code),
                 _ => {}
             }
         }
@@ -619,16 +1015,36 @@ impl Player {
             .render_dirty
             .swap(false, std::sync::atomic::Ordering::SeqCst)
         {
+            if self.wait.get().frame_ready {
+                self.timing.first("first-frame");
+            }
             self.area.queue_render();
         }
     }
 
     fn property(&self, name: &str, value: Value) {
         match (name, value) {
-            ("time-pos", Value::Double(v)) => self.position.set(v),
+            ("time-pos", Value::Double(v)) => {
+                if self.seek_target.get().is_none() {
+                    self.position.set(v);
+                }
+                if self.retries.get() > 0 && v > self.retry_from.get() + 5.0 {
+                    self.retries.set(0);
+                }
+            }
             ("duration", Value::Double(v)) => self.duration.set(v),
             ("track-list/count", _) => {
                 self.apply_tracks();
+                return;
+            }
+            ("paused-for-cache", Value::Flag(on)) => {
+                self.set_wait(|w| w.paused_for_cache = on);
+                self.update_wait();
+                return;
+            }
+            ("cache-buffering-state", Value::Int(p)) => {
+                self.set_wait(|w| w.cache_percent = Some(p));
+                self.update_wait();
                 return;
             }
             ("pause", Value::Flag(p)) => {
@@ -642,6 +1058,10 @@ impl Player {
             }
             _ => return,
         }
+        self.show_times();
+    }
+
+    fn show_times(&self) {
         self.times.set_label(&format!(
             "{} / {}",
             format_time(self.position.get()),
@@ -676,22 +1096,29 @@ impl Player {
         let info = self.info.borrow();
         let Some(info) = info.as_ref() else { return };
         let mpv = self.mpv.borrow();
-        if let Some(id) = self
-            .audio
-            .get()
-            .and_then(|i| tracks::mpv_id(&info.streams, StreamKind::Audio, i))
+        let transcode = info.method == PlayMethod::Transcode;
+        // A transcode holds the one audio track the server chose.
+        if !transcode
+            && let Some(id) = self
+                .audio
+                .get()
+                .and_then(|i| tracks::mpv_id(&info.streams, StreamKind::Audio, i))
         {
             let _ = mpv.command_async(0, &["set", "aid", &id.to_string()]);
         }
-        match self.subtitle.get() {
-            None => {
+        match self
+            .subtitle
+            .get()
+            .and_then(|i| tracks::mpv_subtitle_id(info, i))
+        {
+            Some(id) => {
+                let _ = mpv.command_async(0, &["set", "sid", &id.to_string()]);
+            }
+            // Off, or in a transcode burnt into the picture.
+            None if self.subtitle.get().is_none() || transcode => {
                 let _ = mpv.command_async(0, &["set", "sid", "no"]);
             }
-            Some(i) => {
-                if let Some(id) = tracks::mpv_id(&info.streams, StreamKind::Subtitle, i) {
-                    let _ = mpv.command_async(0, &["set", "sid", &id.to_string()]);
-                }
-            }
+            None => {}
         }
     }
 
@@ -779,10 +1206,19 @@ impl Player {
     }
 
     /// A track was picked: it plays at once, the server hears, the list closes.
-    fn chosen(&self) {
-        self.apply_tracks();
-        self.report(ReportKind::Progress);
+    fn chosen(self: &Rc<Self>) {
         self.close_picker();
+        let reloads = self
+            .info
+            .borrow()
+            .as_ref()
+            .is_some_and(|i| track_change_reloads(i.method));
+        if reloads {
+            self.reload();
+        } else {
+            self.apply_tracks();
+            self.report(ReportKind::Progress);
+        }
     }
 
     fn report_for(&self, failed: bool, position: f64) -> Option<Report> {
@@ -839,9 +1275,30 @@ impl Player {
         });
     }
 
-    fn tick(&self) {
+    fn tick(self: &Rc<Self>) {
         if self.started.get() && progress_due(self.last_report.get().elapsed()) {
             self.report(ReportKind::Progress);
+        }
+        if self
+            .seek_report_due
+            .get()
+            .is_some_and(|t| Instant::now() >= t)
+        {
+            self.seek_report_due.set(None);
+            self.report(ReportKind::Progress);
+        }
+        if self
+            .last_seek
+            .get()
+            .is_some_and(|t| t.elapsed() > Duration::from_secs(10))
+        {
+            self.seek_target.set(None);
+        }
+        self.update_wait();
+        if stalled(self.waiting_since.get().map(|t| t.elapsed())) {
+            self.waiting_since.set(None);
+            self.handled.set(true);
+            self.lost();
         }
     }
 
@@ -954,6 +1411,9 @@ impl Player {
         self.ended.set(false);
         self.position.set(0.0);
         self.duration.set(0.0);
+        self.retries.set(0);
+        self.transcoding.set(false);
+        self.set_wait(|w| *w = Wait::default());
         *self.info.borrow_mut() = None;
         let from = start_position(&next);
         self.start_seconds.set(from);
@@ -1041,14 +1501,21 @@ impl Player {
                 } else {
                     SEEK_SECONDS
                 };
-                let target = seek_target(self.position.get(), delta, self.duration.get());
+                let base = seek_base(self.seek_target.get(), self.position.get());
+                let target = seek_target(base, delta, self.duration.get());
+                let mode = seek_mode(self.last_seek.get().map(|t| t.elapsed()));
                 let _ = self
                     .mpv
                     .borrow()
-                    .command_async(0, &["seek", &format!("{target:.3}"), "absolute"]);
+                    .command_async(0, &["seek", &format!("{target:.3}"), mode]);
+                let now = Instant::now();
+                self.seek_target.set(Some(target));
+                self.last_seek.set(Some(now));
+                self.seeking_since.set(Some(now));
+                self.seek_report_due.set(Some(now + SEEK_BURST));
                 self.position.set(target);
+                self.show_times();
                 self.show_overlay();
-                self.report(ReportKind::Progress);
                 true
             }
             Action::Next => {
@@ -1314,5 +1781,193 @@ mod screen_tests {
             ["Play/Pause", "Seek", "Audio & subtitles", "Back"],
             "a key with no label still has its words"
         );
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_line_over_the_video_follows_what_the_player_waits_for() {
+        let ready = Wait {
+            frame_ready: true,
+            ..Wait::default()
+        };
+        assert_eq!(wait_line(&Wait::default()).as_deref(), Some("Starting…"));
+        assert_eq!(
+            wait_line(&Wait {
+                reloading: true,
+                ..Wait::default()
+            })
+            .as_deref(),
+            Some("Buffering"),
+            "a new stream for a track change"
+        );
+        assert_eq!(wait_line(&ready), None, "playing shows nothing");
+        let dry = Wait {
+            paused_for_cache: true,
+            ..ready
+        };
+        assert_eq!(wait_line(&dry).as_deref(), Some("Buffering"));
+        assert_eq!(
+            wait_line(&Wait {
+                cache_percent: Some(40),
+                ..dry
+            })
+            .as_deref(),
+            Some("Buffering 40%")
+        );
+        assert_eq!(
+            wait_line(&Wait {
+                reconnecting: true,
+                ..ready
+            })
+            .as_deref(),
+            Some("Reconnecting…")
+        );
+        assert_eq!(
+            wait_line(&Wait {
+                seeking_for: Some(ms(100)),
+                ..ready
+            }),
+            None,
+            "a seek that lands at once flashes nothing"
+        );
+        assert_eq!(
+            wait_line(&Wait {
+                seeking_for: Some(ms(400)),
+                ..ready
+            })
+            .as_deref(),
+            Some("Buffering")
+        );
+        assert_eq!(
+            wait_line(&Wait {
+                failed: true,
+                ..Wait::default()
+            }),
+            None,
+            "the error screen speaks for itself"
+        );
+    }
+
+    #[test]
+    fn a_user_pause_is_not_a_wait() {
+        let paused = Wait {
+            frame_ready: true,
+            ..Wait::default()
+        };
+        assert_eq!(wait_line(&paused), None);
+    }
+
+    #[test]
+    fn thirty_seconds_without_data_is_a_lost_connection() {
+        assert!(!stalled(None));
+        assert!(!stalled(Some(Duration::from_secs(29))));
+        assert!(stalled(Some(STALL_LIMIT)));
+    }
+
+    #[test]
+    fn only_the_networks_failures_are_retried() {
+        assert!(worth_retrying(-13), "loading failed");
+        assert!(worth_retrying(-18));
+        for code in [-14, -15, -16, -17] {
+            assert!(!worth_retrying(code), "{code}");
+        }
+        assert_eq!((RETRIES, RETRY_DELAY), (3, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn a_file_that_ends_far_from_its_length_was_cut_off() {
+        assert!(ended_early(60.0, 3600.0));
+        assert!(
+            !ended_early(3590.0, 3600.0),
+            "the credits end a little early"
+        );
+        assert!(!ended_early(3570.0, 3600.0), "30 s counts as the end");
+        assert!(ended_early(3569.0, 3600.0));
+        assert!(!ended_early(5.0, 0.0), "no length known, no judgement");
+    }
+
+    #[test]
+    fn the_network_options_are_set() {
+        let o = mpv_options();
+        let get = |k: &str| o.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        assert_eq!(get("network-timeout"), Some("10"));
+        let lavf = get("stream-lavf-o").unwrap();
+        for part in [
+            "reconnect=1",
+            "reconnect_streamed=1",
+            "reconnect_on_network_error=1",
+            "reconnect_delay_max=4",
+        ] {
+            assert!(lavf.contains(part), "{part}");
+        }
+    }
+
+    #[test]
+    fn the_cache_options_are_set() {
+        let o = mpv_options();
+        let get = |k: &str| o.iter().find(|(n, _)| *n == k).map(|(_, v)| *v);
+        assert_eq!(get("demuxer-readahead-secs"), Some("30"));
+        assert_eq!(get("demuxer-max-bytes"), Some("150MiB"));
+        assert_eq!(get("video-sync"), Some("audio"));
+        assert_eq!(get("hwdec"), Some("vaapi,vaapi-copy"), "PLAY-3 stays");
+    }
+
+    #[test]
+    fn a_test_can_add_mpv_options_from_the_environment() {
+        let o = mpv_options_with(&|k| {
+            (k == "JELLYBEAN_MPV_OPTS").then(|| "cache-secs=5; demuxer-readahead-secs = 2".into())
+        });
+        assert!(o.contains(&("cache-secs".into(), "5".into())));
+        assert_eq!(
+            o.last(),
+            Some(&("demuxer-readahead-secs".into(), "2".into())),
+            "added last, so it wins"
+        );
+    }
+
+    #[test]
+    fn the_cap_is_sent_in_bits_per_second_and_zero_is_none() {
+        assert_eq!(max_bitrate_bps(0), None);
+        assert_eq!(max_bitrate_bps(8), Some(8_000_000));
+        assert_eq!(max_bitrate_bps(1000), Some(1_000_000_000));
+    }
+
+    #[test]
+    fn seeks_add_up_from_the_target_not_from_the_position() {
+        // Three presses of seek-forward from 100 s, before libmpv reports anything new.
+        let mut pending = None;
+        for _ in 0..3 {
+            let base = seek_base(pending, 100.0);
+            pending = Some(seek_target(base, SEEK_SECONDS, 600.0));
+        }
+        assert_eq!(pending, Some(130.0));
+        assert_eq!(seek_base(None, 100.0), 100.0);
+        let mut pending = Some(5.0);
+        let base = seek_base(pending, 100.0);
+        pending = Some(seek_target(base, -SEEK_SECONDS, 600.0));
+        assert_eq!(pending, Some(0.0), "clamped at the start");
+    }
+
+    #[test]
+    fn keys_in_a_quick_burst_jump_by_keyframes() {
+        assert_eq!(seek_mode(None), "absolute");
+        assert_eq!(seek_mode(Some(ms(100))), "absolute+keyframes");
+        assert_eq!(seek_mode(Some(ms(499))), "absolute+keyframes");
+        assert_eq!(seek_mode(Some(ms(500))), "absolute");
+    }
+
+    #[test]
+    fn a_track_change_reloads_only_for_a_transcode() {
+        assert!(track_change_reloads(PlayMethod::Transcode));
+        assert!(!track_change_reloads(PlayMethod::DirectPlay));
+        assert!(!track_change_reloads(PlayMethod::DirectStream));
     }
 }

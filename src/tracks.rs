@@ -97,6 +97,20 @@ pub fn mpv_id(streams: &[Stream], kind: StreamKind, index: i64) -> Option<i64> {
         .map(|p| p as i64 + 1)
 }
 
+/// libmpv's subtitle track id for Jellyfin's stream `index`. A transcode has no subtitle
+/// tracks of its own: only the text ones the server delivers as files are there, added in
+/// order (`STRM-7`).
+pub fn mpv_subtitle_id(info: &PlayInfo, index: i64) -> Option<i64> {
+    if info.method != crate::jellyfin::PlayMethod::Transcode {
+        return mpv_id(&info.streams, StreamKind::Subtitle, index);
+    }
+    info.streams
+        .iter()
+        .filter(|s| s.kind == StreamKind::Subtitle && s.external_url.is_some())
+        .position(|s| s.index == index)
+        .map(|p| p as i64 + 1)
+}
+
 /// What plays at first: the server's default audio (else the file's default, else the first
 /// track), and its default subtitles, or none.
 pub fn first_choice(info: &PlayInfo) -> (Option<i64>, Option<i64>) {
@@ -164,6 +178,26 @@ mod tests {
             label(&stream(4, StreamKind::Subtitle, "xyz", "pgssub")),
             "XYZ · PGS"
         );
+    }
+
+    #[test]
+    fn a_transcode_has_only_the_subtitle_files_it_delivers() {
+        let mut file = stream(5, StreamKind::Subtitle, "eng", "subrip");
+        file.external_url = Some("http://x/5.srt".into());
+        let streams = vec![
+            stream(1, StreamKind::Audio, "eng", "aac"),
+            stream(4, StreamKind::Subtitle, "fra", "pgssub"),
+            file,
+        ];
+        let mut i = info(streams, Some(1), None);
+        assert_eq!(
+            mpv_subtitle_id(&i, 4),
+            Some(1),
+            "a direct play counts the file's own"
+        );
+        i.method = PlayMethod::Transcode;
+        assert_eq!(mpv_subtitle_id(&i, 5), Some(1), "the first file added");
+        assert_eq!(mpv_subtitle_id(&i, 4), None, "a bitmap one is burnt in");
     }
 
     #[test]

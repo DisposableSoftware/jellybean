@@ -176,6 +176,14 @@ Look for a newer release when Jellybean starts, at most once an hour: \fBtrue\fR
 The update row on the server list can still check.
 .br
 Default: \fBtrue\fR
+.SS [playback]
+.TP
+.B max_bitrate
+The most a stream may use, in megabits per second, 0 to 1000.
+\fB0\fR means no limit.
+When a title needs more, the server transcodes it down.
+.br
+Default: \fB0\fR
 .SH FILES
 .TP
 .I $XDG_CONFIG_HOME/jellybean/config.ini
