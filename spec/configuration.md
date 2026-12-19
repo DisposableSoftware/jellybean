@@ -14,9 +14,9 @@
 | `CONF-8` | `[updates] check`: `true` or `false`, default `true`. When `false` the app does not look for a newer release at start (`UPD-2`); `Check again` still works. | done | `config::tests`, `spec_tests`, `self_update::tests` (`check = false` stops the request at start) |
 | `CONF-9` | `[window] fullscreen`: `auto`, `true` or `false`, default `auto` (`WIN-7`). An unknown value falls back to `auto` with a warning. | done | `config::tests`, `spec_tests::config_defaults_match_spec`, `spec_tests::example_config_matches_spec`, `spec_tests::man_page_matches_spec` |
 | `CONF-10` | `[playback] max_bitrate`: the most the stream may use, in Mbps, `0` (the default) for no limit (`STRM-6`). | done | `config::tests`, `spec_tests` |
-| `CONF-11` | `[playback] audio_language`: a language code (`eng`, `en`, `fra` ...) for the audio track to start with, or `server` (the default) to use the server's choice (`PLAY-12`). | planned | `config::tests`, `spec_tests` |
-| `CONF-12` | `[playback] subtitle_language`: a language code for the subtitles to start with, or `server` (the default) for none preferred (`PLAY-12`). | planned | `config::tests`, `spec_tests` |
-| `CONF-13` | `[playback] subtitles`: `off`, `auto` or `always`, default `auto` (`PLAY-12`). An unknown value falls back to `auto` with a warning. | planned | `config::tests`, `spec_tests` |
+| `CONF-11` | `[playback] audio_language`: a language code (`eng`, `en`, `fra` ...) for the audio track to start with, or `server` (the default) to use the server's choice (`PLAY-12`). | done | `config::tests`, `spec_tests` |
+| `CONF-12` | `[playback] subtitle_language`: a language code for the subtitles to start with, or `server` (the default) for none preferred (`PLAY-12`). | done | `config::tests`, `spec_tests` |
+| `CONF-13` | `[playback] subtitles`: `off`, `auto` or `always`, default `auto` (`PLAY-12`). An unknown value falls back to `auto` with a warning. | done | `config::tests`, `spec_tests` |
 
 ## Defaults
 

@@ -348,6 +348,7 @@ pub fn open(nav: &Rc<Nav>) {
         .hscrollbar_policy(gtk::PolicyType::Never)
         .vexpand(true)
         .build();
+    keep_in_view(list.upcast_ref(), &scroller.vadjustment(), &list);
     let page = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
@@ -375,6 +376,38 @@ pub fn open(nav: &Rc<Nav>) {
             screens::focus_visibly(&first);
         }
     });
+}
+
+/// GTK scrolls a focused row just into view, which clips its outline and glow; keep 32 px
+/// around it (`SET-10`).
+fn keep_in_view(w: &gtk::Widget, adj: &gtk::Adjustment, list: &gtk::Box) {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if let Some(button) = c.downcast_ref::<gtk::Button>() {
+            button.connect_has_focus_notify(glib::clone!(
+                #[weak]
+                adj,
+                #[weak]
+                list,
+                move |b| {
+                    if !b.has_focus() {
+                        return;
+                    }
+                    let Some(r) = b.compute_bounds(&list) else {
+                        return;
+                    };
+                    let (y, h, margin) = (f64::from(r.y()), f64::from(r.height()), 32.0);
+                    if y - margin < adj.value() {
+                        adj.set_value((y - margin).max(0.0));
+                    } else if y + h + margin > adj.value() + adj.page_size() {
+                        adj.set_value(y + h + margin - adj.page_size());
+                    }
+                }
+            ));
+        }
+        keep_in_view(&c, adj, list);
+        child = c.next_sibling();
+    }
 }
 
 fn name_value(name: &str, value: &str, plain: bool) -> gtk::Box {

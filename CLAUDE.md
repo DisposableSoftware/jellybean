@@ -71,6 +71,9 @@ scripts/manual/layout.sh  home with focus moved along and back, a long overview 
 scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, bitrate cap) and start-up times  STRM
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
+src/settings.rs    the settings screen, live settings, home options             SET-1 to SET-10
+src/help.rs        the keyboard shortcuts screen                              KEY-5, WIN-5
+scripts/manual/settings.sh  menu, changes written to config.ini, help, read-only symlink  SET KEY-5 WIN-5
 src/test_support.rs  warm_up(): register GIO and soup types once (a GLib deadlock in parallel tests)
 src/spec_tests.rs  spec ↔ code conformance tests
 src/ui_tests.rs    the one test that initialises GTK (keys, window); window tests run only from scripts/manual/unit.sh
