@@ -9,7 +9,7 @@ when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a 
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; paged with
-startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/extra-rows makes Next Up and Latest answer with titles.
+startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/boxset adds a BoxSet, box1, first in the plain library list (it holds six titles); sort, filters and name ranges work with DIR/count; POST /UserItems/<id>/UserData writes DIR/removed-<id>, which takes the item out of Continue Watching. DIR/extra-rows makes Next Up and Latest answer with titles.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
 drop-now (a stream request is cut at once and a running one at its next chunk; remove the file to let streams through), transcode (PlaybackInfo
 answers with a TranscodingUrl for the HLS files in DIR/hls/; it also does when the request caps MaxStreamingBitrate below video.mkv's bitrate).
@@ -201,7 +201,8 @@ class H(http.server.BaseHTTPRequestHandler):
             if os.path.exists(os.path.join(d, "no-resume")):
                 self.reply(200, {"Items": [], "TotalRecordCount": 0})
             else:
-                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])]
+                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:4])
+                         if not os.path.exists(os.path.join(d, "removed-t%d" % n)) and not os.path.exists(os.path.join(d, "played-t%d" % n))]
                 for n, it in enumerate(items):
                     if "UserData" not in it and os.path.exists(os.path.join(d, "resume-progress")):
                         it["UserData"] = {"PlaybackPositionTicks": it["RunTimeTicks"] * (n + 1) // 6, "Played": False}
@@ -233,19 +234,38 @@ class H(http.server.BaseHTTPRequestHandler):
                 else:
                     t, y, m = TITLES[int(i[1:]) % len(TITLES)]
                     self.reply(200, {"Items": [item(i, t, y, m)], "TotalRecordCount": 1})
+            elif "parentId=box1" in self.path:
+                found = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES[:6])]
+                self.reply(200, {"Items": found, "TotalRecordCount": len(found)})
             elif knob("count"):
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 total = int(knob("count"))
                 start = int(q.get("startIndex", ["0"])[0])
                 limit = int(q.get("limit", [str(total)])[0])
-                items = []
-                for n in range(start, min(total, start + limit)):
+                names = []
+                for n in range(total):
                     t, y, m = TITLES[n % len(TITLES)]
-                    items.append(item("t%d" % n, "%s %05d" % (t, n), y, m))
-                self.reply(200, {"Items": items, "TotalRecordCount": total, "StartIndex": start})
+                    names.append((n, "%s %05d" % (t, n), y, m))
+                if "filters" in q:
+                    if q["filters"][0] == "IsUnplayed":
+                        names = [e for e in names if not os.path.exists(os.path.join(d, "played-t%d" % e[0]))]
+                    else:
+                        names = [e for e in names if e[0] % 7 == 0]
+                if "nameStartsWithOrGreater" in q:
+                    names = [e for e in names if e[1].lower() >= q["nameStartsWithOrGreater"][0].lower()]
+                if "nameLessThan" in q:
+                    names = [e for e in names if e[1].lower() < q["nameLessThan"][0].lower()]
+                key = {"SortName": lambda e: e[1].lower(), "DateCreated": lambda e: (e[0], e[1]),
+                       "ProductionYear": lambda e: (e[2], e[1].lower()), "CommunityRating": lambda e: (e[3], e[1].lower())}
+                sort_by = q.get("sortBy", ["SortName"])[0].split(",")[0]
+                names.sort(key=key[sort_by], reverse=q.get("sortOrder", ["Ascending"])[0] == "Descending")
+                items = [item("t%d" % n, name, y, m) for n, name, y, m in names[start:start + limit]]
+                self.reply(200, {"Items": items, "TotalRecordCount": len(names), "StartIndex": start})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
                 items += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items()]
+                if os.path.exists(os.path.join(d, "boxset")):
+                    items.insert(0, item("box1", "Space Collection", folder=True, kind="BoxSet"))
                 self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
         elif p.startswith("/Shows/") and p.endswith("/Seasons"):
             sid = p.split("/")[2]
@@ -260,6 +280,9 @@ class H(http.server.BaseHTTPRequestHandler):
                 ids = [e[0] for sid_, _, es in SERIES[sid][1] if sid_ == want for e in es]
                 eps = [e for e in eps if e["Id"] in ids]
             self.reply(200, {"Items": eps, "TotalRecordCount": len(eps)})
+        elif p.startswith("/UserItems/") and p.endswith("/UserData"):
+            open(os.path.join(d, "removed-" + p.split("/")[2]), "w").close()
+            self.reply(200, {})
         elif p.startswith("/UserPlayedItems/"):
             i = p.split("/")[2]
             flag = os.path.join(d, "played-" + i)

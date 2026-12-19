@@ -3,7 +3,7 @@
 use crate::accounts::Server;
 use crate::homecache::{self, Rows};
 use crate::imagecache;
-use crate::jellyfin::{Error, Item};
+use crate::jellyfin::{Error, Filter, Item, LibraryQuery, Sort};
 use crate::player;
 use crate::screens::{self, Nav};
 use gtk::{gdk, gio, glib, prelude::*};
@@ -1151,11 +1151,24 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         .build();
     main.append(&hw.text);
     main.append(&page(&column));
+    let note = status_label();
+    note.set_visible(false);
+    column.append(&note);
+    let options_slot: Slot<screens::OptionsFn> = Rc::default();
+    let options: screens::OptionsFn = Rc::new({
+        let slot = options_slot.clone();
+        move |focus| {
+            let cb = slot.borrow().clone();
+            if let Some(cb) = cb {
+                cb(focus);
+            }
+        }
+    });
     nav.push(
         &over_art(&hw.art, "scrim", &main),
         HINTS.to_vec(),
         Vec::new(),
-        Some(crate::settings::home_options(nav)),
+        Some(options),
     );
     settings_button.connect_clicked(glib::clone!(
         #[strong]
@@ -1178,7 +1191,17 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         shown: RefCell::default(),
         cards: RefCell::default(),
         build: RefCell::default(),
+        resumable: RefCell::default(),
     });
+    *options_slot.borrow_mut() = Some(Rc::new({
+        let (view, ctx, note) = (view.clone(), ctx.clone(), note.downgrade());
+        let fallback = crate::settings::home_options(&ctx.nav);
+        move |focus| {
+            if !card_options(&ctx, &view, &note, focus) {
+                fallback(focus);
+            }
+        }
+    }));
 
     out.connect_clicked(glib::clone!(
         #[strong]
@@ -1278,6 +1301,8 @@ struct HomeView {
     shown: RefCell<Option<Rows>>,
     cards: RefCell<Vec<Vec<gtk::Button>>>,
     build: RefCell<Option<glib::JoinHandle<()>>>,
+    /// The cards of Continue Watching (true) and Next Up (false), for `options` (`BRW-14`).
+    resumable: RefCell<Vec<(glib::WeakRef<gtk::Button>, Item, bool)>>,
 }
 
 impl Drop for HomeView {
@@ -1320,6 +1345,7 @@ impl HomeView {
             h.abort();
         }
         let first = self.cards.borrow().is_empty();
+        self.resumable.borrow_mut().clear();
         *self.shown.borrow_mut() = Some(data.clone());
         let mut plan: Vec<(&'static str, Vec<Spec>)> = Vec::new();
         let list = |items: &[Item], f: fn(Item) -> Spec| items.iter().cloned().map(f).collect();
@@ -1354,6 +1380,15 @@ impl HomeView {
                 for chunk in specs.chunks(CARDS_PER_FRAME) {
                     for spec in chunk {
                         let card = spec.make(&c);
+                        if let Some(r) = match (title, spec) {
+                            ("Continue Watching", Spec::Landscape(it)) => Some((it, true)),
+                            ("Next Up", Spec::Landscape(it)) => Some((it, false)),
+                            _ => None,
+                        } {
+                            view.resumable
+                                .borrow_mut()
+                                .push((card.downgrade(), r.0.clone(), r.1));
+                        }
                         strip.append(&card);
                         watch_card(&scroller, &strip, &card);
                         if first && !focused {
@@ -1472,6 +1507,8 @@ fn resume_card(c: &Rc<Ctx>, item: &Item) -> gtk::Button {
 fn open_item(ctx: &Rc<Ctx>, item: &Item) {
     if item.kind == "Series" {
         series_page(ctx, item);
+    } else if item.kind == "BoxSet" {
+        library(&ctx.nav, &ctx.server, item);
     } else {
         item_page(ctx, item);
     }
@@ -1515,15 +1552,157 @@ fn item_in(list_item: &gtk::ListItem) -> Option<Item> {
     Some(item)
 }
 
+/// `#` for a name that starts with a digit or a symbol, else its capital letter (`BRW-12`).
+pub fn letter_of(name: &str) -> char {
+    match name.trim_start().chars().next() {
+        Some(c) if c.is_ascii_alphabetic() => c.to_ascii_uppercase(),
+        _ => '#',
+    }
+}
+
+/// The letter a jump goes to from `cur`, in the order the list runs (`BRW-12`); none at the end.
+pub fn step_letter(cur: char, descending: bool, forward: bool) -> Option<char> {
+    let letters: Vec<char> = std::iter::once('#').chain('A'..='Z').collect();
+    let at = letters.iter().position(|l| *l == cur)?;
+    let up = forward != descending;
+    if up {
+        letters.get(at + 1).copied()
+    } else {
+        at.checked_sub(1).map(|i| letters[i])
+    }
+}
+
+/// The value after `cur`, the last wrapping to the first (`BRW-11`).
+pub fn next_choice<T: Copy + PartialEq>(all: &[T], cur: T) -> T {
+    let at = all.iter().position(|v| *v == cur).unwrap_or(0);
+    all[(at + 1) % all.len()]
+}
+
+pub fn order_label(sort: Sort, descending: bool) -> &'static str {
+    match (sort, descending) {
+        (Sort::Name, false) => "A to Z",
+        (Sort::Name, true) => "Z to A",
+        (_, true) => "Newest first",
+        (_, false) => "Oldest first",
+    }
+}
+
+type Shoulder = (glib::WeakRef<gtk::Widget>, Rc<dyn Fn(i32)>);
+type Slot<T> = Rc<RefCell<Option<T>>>;
+
+thread_local! {
+    /// The sort and filter of each library, kept until the app closes (`BRW-11`).
+    static REMEMBERED: RefCell<HashMap<String, LibraryQuery>> = RefCell::default();
+    /// The jump of the library on show: its screen and what a shoulder button does (`BRW-12`).
+    static SHOULDER: RefCell<Option<Shoulder>> = const { RefCell::new(None) };
+    /// The grid and the bar of the library on show, for `up` and `down` between them (`BRW-11`).
+    static BAR: RefCell<Option<(glib::WeakRef<gtk::GridView>, glib::WeakRef<gtk::Box>)>> =
+        const { RefCell::new(None) };
+}
+
+/// `next` (1) and `previous` (-1) outside the player: a letter jump in the library on show.
+pub fn shoulder(direction: i32) {
+    let cb = SHOULDER.with(|s| {
+        s.borrow()
+            .as_ref()
+            .filter(|(w, _)| w.upgrade().is_some_and(|w| w.is_mapped()))
+            .map(|(_, cb)| cb.clone())
+    });
+    if let Some(cb) = cb {
+        cb(direction);
+    }
+}
+
+/// `up` from the first row of the grid goes to the bar, and `down` from the bar to the first
+/// card (`BRW-11`). True when the key was used.
+pub fn library_bar_focus(direction: gtk::DirectionType) -> bool {
+    let Some((grid, bar)) = BAR.with(|b| b.borrow().clone()) else {
+        return false;
+    };
+    let (Some(grid), Some(bar)) = (grid.upgrade(), bar.upgrade()) else {
+        return false;
+    };
+    if !grid.is_mapped() {
+        return false;
+    }
+    let Some(focus) = grid
+        .root()
+        .and_downcast::<gtk::Window>()
+        .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+    else {
+        return false;
+    };
+    match direction {
+        gtk::DirectionType::Up if focus.is_ancestor(&grid) => {
+            let in_top_row = focus
+                .compute_bounds(&grid)
+                .is_some_and(|b| b.y() < focus.height() as f32 * 0.5);
+            if !in_top_row {
+                return false;
+            }
+            bar.first_child()
+                .map(|b| screens::focus_visibly(&b))
+                .is_some()
+        }
+        gtk::DirectionType::Down if focus.is_ancestor(&bar) => first_card(grid.upcast_ref())
+            .map(|c| screens::focus_visibly(&c))
+            .is_some(),
+        _ => false,
+    }
+}
+
+fn bar_button(text: &str) -> gtk::Button {
+    gtk::Button::builder().label(text).build()
+}
+
 pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     crate::perf::mark("library_open", "");
     let content = body();
     content.append(&heading(&lib.name, "title-2"));
+    let query = Rc::new(Cell::new(
+        REMEMBERED.with(|r| r.borrow().get(&lib.id).copied().unwrap_or_default()),
+    ));
+    let sort_btn = bar_button("");
+    let order_btn = bar_button("");
+    let show_btn = bar_button("");
+    let bar = gtk::Box::builder()
+        .spacing(16)
+        .margin_start(8)
+        .css_classes(["library-bar"])
+        .build();
+    for b in [&sort_btn, &order_btn, &show_btn] {
+        bar.append(b);
+    }
+    let sync_bar = {
+        let (s, o, f) = (
+            sort_btn.downgrade(),
+            order_btn.downgrade(),
+            show_btn.downgrade(),
+        );
+        move |q: &LibraryQuery| {
+            if let (Some(s), Some(o), Some(f)) = (s.upgrade(), o.upgrade(), f.upgrade()) {
+                s.set_label(&format!("Sort: {}", q.sort.label()));
+                o.set_label(&format!("Order: {}", order_label(q.sort, q.descending)));
+                f.set_label(&format!("Show: {}", q.filter.label()));
+            }
+        }
+    };
+    sync_bar(&query.get());
+    content.append(&bar);
     let (feedback, fb) = Feedback::new(Shape::Poster);
     content.append(&feedback);
     let more_status = status_label();
     more_status.set_visible(false);
     let ctx = Ctx::new(nav, server);
+    let generation = Rc::new(Cell::new(0u32));
+    let take_focus = Rc::new(Cell::new(true));
+    let undo: Rc<Cell<Option<LibraryQuery>>> = Rc::default();
+    let reload_slot: Slot<Rc<dyn Fn()>> = Rc::default();
+    let current: Rc<RefCell<Option<Item>>> = Rc::default();
+    *ctx.on_focus.borrow_mut() = Some(Rc::new({
+        let current = current.clone();
+        move |it| *current.borrow_mut() = Some(it.clone())
+    }));
     let model = gio::ListStore::new::<glib::BoxedAnyObject>();
     let pages = Rc::new(Pages {
         total: Cell::new(0),
@@ -1629,6 +1808,14 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         .vexpand(true)
         .build();
     overlay.add_overlay(&probe);
+    let flash = gtk::Label::builder()
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["letter-flash"])
+        .visible(false)
+        .can_target(false)
+        .build();
+    overlay.add_overlay(&flash);
     content.append(&overlay);
     content.append(&more_status);
     nav.push(&content, HINTS.to_vec(), Vec::new(), None);
@@ -1651,16 +1838,37 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         load_more,
         #[strong]
         fb,
+        #[strong]
+        query,
+        #[strong]
+        generation,
+        #[strong]
+        take_focus,
+        #[strong]
+        undo,
+        #[strong]
+        reload_slot,
         #[weak]
         more_status,
         #[weak]
         grid,
         move |start| {
+            let (gen_at_start, q) = (generation.get(), query.get());
             pages.loading.set(true);
             if start == 0 {
                 fb.loading();
             }
             ctx.nav.clone().spawn_on_top(glib::clone!(
+                #[strong]
+                query,
+                #[strong]
+                generation,
+                #[strong]
+                take_focus,
+                #[strong]
+                undo,
+                #[strong]
+                reload_slot,
                 #[strong]
                 load_more,
                 #[strong]
@@ -1695,8 +1903,12 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                             &session.user_id,
                             &lib.id,
                             start,
+                            &q,
                         )
                         .await;
+                    if generation.get() != gen_at_start {
+                        return;
+                    }
                     pages.loading.set(false);
                     match r {
                         Err(e) if start == 0 => failed(&ctx.nav, &ctx.server, &e, &fb),
@@ -1733,13 +1945,26 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                             if start == 0 {
                                 crate::perf::mark("library_content", &new.len().to_string());
                                 if new.is_empty() {
-                                    fb.empty(
-                                        "Nothing here yet",
-                                        "Add media to this library on the server.",
-                                    );
+                                    let back = undo.take();
+                                    let reload = reload_slot.borrow().clone();
+                                    if let (Some(prev), Some(reload)) = (back, reload) {
+                                        // A jump past the last letter stays where it was.
+                                        query.set(prev);
+                                        reload();
+                                    } else if q.filter != Filter::All {
+                                        fb.empty("Nothing matches", "Try another filter.");
+                                    } else {
+                                        fb.empty(
+                                            "Nothing here yet",
+                                            "Add media to this library on the server.",
+                                        );
+                                    }
                                 } else {
+                                    undo.set(None);
                                     fb.done();
-                                    focus_grid_later(&grid);
+                                    if take_focus.replace(true) {
+                                        focus_grid_later(&grid);
+                                    }
                                 }
                             }
                         }
@@ -1764,6 +1989,113 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
             move |_| fetch(0)
         });
     }
+    let reload: Rc<dyn Fn()> = Rc::new({
+        let (fetch, model, pages, generation, more_status) = (
+            fetch.clone(),
+            model.clone(),
+            pages.clone(),
+            generation.clone(),
+            more_status.downgrade(),
+        );
+        move || {
+            generation.set(generation.get() + 1);
+            model.remove_all();
+            pages.total.set(0);
+            pages.loading.set(false);
+            if let Some(m) = more_status.upgrade() {
+                m.set_visible(false);
+            }
+            fetch(0);
+        }
+    });
+    *reload_slot.borrow_mut() = Some(reload.clone());
+    let change = {
+        let (query, reload, take_focus) = (query.clone(), reload.clone(), take_focus.clone());
+        let id = lib.id.clone();
+        move |edit: &dyn Fn(&mut LibraryQuery)| {
+            let mut q = query.get();
+            edit(&mut q);
+            q.from_letter = None;
+            query.set(q);
+            REMEMBERED.with(|r| r.borrow_mut().insert(id.clone(), q));
+            sync_bar(&q);
+            take_focus.set(false);
+            reload();
+        }
+    };
+    let change = Rc::new(change);
+    sort_btn.connect_clicked({
+        let change = change.clone();
+        move |_| {
+            change(&|q| {
+                q.sort = next_choice(&Sort::ALL, q.sort);
+                q.descending = q.sort != Sort::Name;
+            })
+        }
+    });
+    order_btn.connect_clicked({
+        let change = change.clone();
+        move |_| change(&|q| q.descending = !q.descending)
+    });
+    show_btn.connect_clicked({
+        let change = change.clone();
+        move |_| change(&|q| q.filter = next_choice(&Filter::ALL, q.filter))
+    });
+    let shoulder_cb: Rc<dyn Fn(i32)> = Rc::new({
+        let (query, current, reload, undo, take_focus, bar, flash) = (
+            query.clone(),
+            current.clone(),
+            reload.clone(),
+            undo.clone(),
+            take_focus.clone(),
+            bar.downgrade(),
+            flash.downgrade(),
+        );
+        let ticket = Rc::new(Cell::new(0u32));
+        move |dir| {
+            let q = query.get();
+            let in_bar = bar.upgrade().is_some_and(|b| {
+                b.root()
+                    .and_downcast::<gtk::Window>()
+                    .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+                    .is_some_and(|f| f.is_ancestor(&b))
+            });
+            let Some(cur) = current.borrow().clone() else {
+                return;
+            };
+            if q.sort != Sort::Name || in_bar {
+                return;
+            }
+            let Some(target) = step_letter(letter_of(&cur.name), q.descending, dir > 0) else {
+                return;
+            };
+            undo.set(Some(q));
+            query.set(LibraryQuery {
+                from_letter: Some(target),
+                ..q
+            });
+            take_focus.set(true);
+            if let Some(f) = flash.upgrade() {
+                f.set_label(&target.to_string());
+                f.set_visible(true);
+                let t = ticket.get() + 1;
+                ticket.set(t);
+                let (f, ticket) = (f.downgrade(), ticket.clone());
+                glib::timeout_add_local_once(Duration::from_millis(1000), move || {
+                    if ticket.get() == t
+                        && let Some(f) = f.upgrade()
+                    {
+                        f.set_visible(false);
+                    }
+                });
+            }
+            reload();
+        }
+    });
+    BAR.with(|b| *b.borrow_mut() = Some((grid.downgrade(), bar.downgrade())));
+    SHOULDER.with(|s| {
+        *s.borrow_mut() = Some((content.upcast_ref::<gtk::Widget>().downgrade(), shoulder_cb))
+    });
     fetch(0);
 }
 
@@ -1793,6 +2125,33 @@ fn measure_card(probe: &gtk::Button) -> (i32, i32) {
 }
 
 /// Focus on the first card, with the outline, once the grid is on show.
+/// The first card button under `w`, in the grid's own order.
+fn first_card(w: &gtk::Widget) -> Option<gtk::Widget> {
+    let mut best: Option<(i32, gtk::Widget)> = None;
+    let mut c = w.first_child();
+    while let Some(cell) = c {
+        let top = cell
+            .compute_bounds(w)
+            .map_or(i32::MAX, |b| (b.y() * 10.0 + b.x()) as i32);
+        let mut stack = vec![cell.clone()];
+        while let Some(n) = stack.pop() {
+            if n.is::<gtk::Button>() && n.is_mapped() {
+                if best.as_ref().is_none_or(|(t, _)| top < *t) {
+                    best = Some((top, n.clone()));
+                }
+                break;
+            }
+            let mut k = n.first_child();
+            while let Some(x) = k {
+                stack.push(x.clone());
+                k = x.next_sibling();
+            }
+        }
+        c = cell.next_sibling();
+    }
+    best.map(|(_, w)| w)
+}
+
 fn focus_grid_later(grid: &gtk::GridView) {
     let grid = grid.clone();
     glib::timeout_add_local_once(Duration::from_millis(80), move || {
@@ -1800,6 +2159,18 @@ fn focus_grid_later(grid: &gtk::GridView) {
             win.set_focus_visible(true);
         }
         grid.scroll_to(0, gtk::ListScrollFlags::FOCUS, None);
+        // The bar above the grid has the focus until a card exists to take it.
+        let g = grid.clone();
+        glib::timeout_add_local_once(Duration::from_millis(200), move || {
+            let on_card = g
+                .root()
+                .and_downcast::<gtk::Window>()
+                .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+                .is_some_and(|f| f.is_ancestor(&g));
+            if !on_card && let Some(card) = first_card(g.upcast_ref()) {
+                screens::focus_visibly(&card);
+            }
+        });
         let counted = grid.clone();
         glib::timeout_add_local_once(Duration::from_millis(400), move || {
             let (mut n, mut mapped) = (0, 0);
@@ -2118,6 +2489,95 @@ fn status_text(text: &str) -> gtk::Label {
     l
 }
 
+/// `options` on a Continue Watching or Next Up card (`BRW-14`): mark it watched, or take it
+/// out of Continue Watching. The card leaves its row at once; a failure puts it back.
+fn card_options(
+    ctx: &Rc<Ctx>,
+    view: &Rc<HomeView>,
+    note: &glib::WeakRef<gtk::Label>,
+    focus: &gtk::Widget,
+) -> bool {
+    let found = view
+        .resumable
+        .borrow()
+        .iter()
+        .find(|(b, _, _)| {
+            b.upgrade()
+                .is_some_and(|b| b.upcast_ref::<gtk::Widget>() == focus)
+        })
+        .map(|(b, it, resume)| (b.clone(), it.clone(), *resume));
+    let (Some((card, item, resume)), Some(window)) = (found, ctx.nav.window()) else {
+        return false;
+    };
+    let mut buttons = vec!["Cancel", "Mark as watched"];
+    if resume {
+        buttons.push("Remove from Continue Watching");
+    }
+    let dialog = gtk::AlertDialog::builder()
+        .message(&item.name)
+        .buttons(buttons)
+        .default_button(0)
+        .cancel_button(0)
+        .modal(true)
+        .build();
+    let (ctx, view, note) = (ctx.clone(), view.clone(), note.clone());
+    dialog.choose(Some(&window), gio::Cancellable::NONE, move |answer| {
+        let watched = match answer {
+            Ok(1) => true,
+            Ok(2) => false,
+            _ => return,
+        };
+        let Some(card) = card.upgrade() else { return };
+        let Some(strip) = card.parent().and_downcast::<gtk::Box>() else {
+            return;
+        };
+        let before = card.prev_sibling();
+        let to = card
+            .next_sibling()
+            .or_else(|| card.prev_sibling())
+            .or_else(|| {
+                view.cards
+                    .borrow()
+                    .iter()
+                    .flatten()
+                    .find(|b| *b != &card)
+                    .map(|b| b.clone().upcast())
+            });
+        strip.remove(&card);
+        view.cards
+            .borrow_mut()
+            .iter_mut()
+            .for_each(|row| row.retain(|b| b != &card));
+        if let Some(to) = to {
+            focus_later(&to);
+        }
+        glib::spawn_future_local(async move {
+            let Some(s) = ctx.server.session.clone() else {
+                return;
+            };
+            let client = &ctx.nav.shared.client;
+            let (a, u) = (&ctx.server.address, &s.user_id);
+            let r = if watched {
+                client.set_played(a, &s.token, u, &item.id, true).await
+            } else {
+                client.reset_position(a, &s.token, u, &item.id).await
+            };
+            match r {
+                Ok(()) => {}
+                Err(Error::Unauthorized) => screens::session_ended(&ctx.nav, &ctx.server),
+                Err(e) => {
+                    strip.insert_child_after(&card, before.as_ref());
+                    if let Some(n) = note.upgrade() {
+                        n.set_label(&e.describe(&ctx.server.name));
+                        n.set_visible(true);
+                    }
+                }
+            }
+        });
+    });
+    true
+}
+
 // ---- a title (BRW-4) ---------------------------------------------------------------
 
 fn item_page(ctx: &Rc<Ctx>, item: &Item) {
@@ -2139,8 +2599,39 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
         let (ctx, info, state) = (ctx.clone(), info.downgrade(), state.clone());
         move |_| watched_dialog(&ctx, &info, &state)
     });
+    let layout = gtk::Box::builder()
+        .spacing(0)
+        .valign(gtk::Align::Center)
+        .build();
+    if item.backdrop_id.is_none()
+        && let Some(tag) = &item.poster_tag
+    {
+        let picture = gtk::Picture::builder()
+            .content_fit(gtk::ContentFit::Cover)
+            .css_classes(["poster"])
+            .valign(gtk::Align::Center)
+            .build();
+        let letter = gtk::Label::builder()
+            .label(card_text(item).2)
+            .css_classes(["poster-letter"])
+            .build();
+        ctx.arm(&picture, &letter);
+        ctx.register_art(
+            &picture,
+            &letter,
+            Some((item.id.clone(), tag.clone(), Art::Poster)),
+        );
+        layout.add_css_class("title-poster");
+        let overlay = gtk::Overlay::builder()
+            .child(&picture)
+            .valign(gtk::Align::Center)
+            .build();
+        overlay.add_overlay(&letter);
+        layout.append(&overlay);
+    }
+    layout.append(&info);
     nav.push(
-        &over_art(&art, "scrim-title", &page(&info)),
+        &over_art(&art, "scrim-title", &page(&layout)),
         HINTS.to_vec(),
         Vec::new(),
         Some(options),
@@ -2339,6 +2830,33 @@ fn fill_info(ctx: &Rc<Ctx>, info: &gtk::Box, item: &Item, state: &Rc<RefCell<Ite
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `BRW-12`: the letter of a name, and the next and previous letter in either order.
+    #[test]
+    fn letters_step_in_the_order_the_list_runs() {
+        assert_eq!(letter_of("alien"), 'A');
+        assert_eq!(letter_of("  Dune"), 'D');
+        assert_eq!(letter_of("2001"), '#');
+        assert_eq!(letter_of("Ékla"), '#');
+        assert_eq!(step_letter('A', false, true), Some('B'));
+        assert_eq!(step_letter('#', false, true), Some('A'));
+        assert_eq!(step_letter('A', false, false), Some('#'));
+        assert_eq!(step_letter('#', false, false), None);
+        assert_eq!(step_letter('Z', false, true), None);
+        assert_eq!(step_letter('C', true, true), Some('B'));
+        assert_eq!(step_letter('C', true, false), Some('D'));
+        assert_eq!(step_letter('A', true, true), Some('#'));
+    }
+
+    /// `BRW-11`: a control steps to its next value and wraps.
+    #[test]
+    fn a_choice_steps_and_wraps() {
+        assert_eq!(next_choice(&Sort::ALL, Sort::Name), Sort::Added);
+        assert_eq!(next_choice(&Sort::ALL, Sort::Rating), Sort::Name);
+        assert_eq!(next_choice(&Filter::ALL, Filter::Favorites), Filter::All);
+        assert_eq!(order_label(Sort::Name, true), "Z to A");
+        assert_eq!(order_label(Sort::Year, true), "Newest first");
+    }
 
     fn item(name: &str, year: Option<i64>, minutes: Option<i64>) -> Item {
         Item {
