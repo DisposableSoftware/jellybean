@@ -8,7 +8,9 @@ Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
-DIR/bodies, one line each."""
+DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
+drop-now (a stream request is cut at once and a running one at its next chunk; remove the file to let streams through), transcode (PlaybackInfo
+answers with a TranscodingUrl for the HLS files in DIR/hls/; it also does when the request caps MaxStreamingBitrate below video.mkv's bitrate)."""
 import http.server, json, os, re, struct, sys, time, urllib.parse, zlib
 
 d = d_dir = sys.argv[1]
@@ -83,6 +85,8 @@ def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie")
 
 
 class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # keep-alive, as Jellyfin answers: ffmpeg only reconnects a cut body then
+
     def reply(self, status, body=None):
         data = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
@@ -107,6 +111,12 @@ class H(http.server.BaseHTTPRequestHandler):
             else:
                 start = max(size - int(m.group(2)), 0)
         end = min(end, size - 1)
+        flag = lambda n: os.path.exists(os.path.join(d, n))
+        if flag("drop-now"):
+            self.close_connection = True
+            return
+        if flag("slow-first-byte"):
+            time.sleep(2)
         self.send_response(status)
         self.send_header("Content-Type", "video/x-matroska")
         self.send_header("Accept-Ranges", "bytes")
@@ -119,13 +129,30 @@ class H(http.server.BaseHTTPRequestHandler):
                 f.seek(start)
                 left = end - start + 1
                 while left > 0:
-                    chunk = f.read(min(65536, left))
+                    if flag("drop-now"):
+                        self.close_connection = True
+                        return
+                    if flag("throttle"):
+                        time.sleep(0.1)
+                    chunk = f.read(min(32768 if flag("throttle") else 65536, left))
                     if not chunk:
                         break
                     self.wfile.write(chunk)
                     left -= len(chunk)
         except (BrokenPipeError, ConnectionResetError):
             pass
+
+    def serve_hls(self, p):
+        path = os.path.join(d, "hls", os.path.basename(p))
+        if not os.path.isfile(path):
+            self.reply(404)
+            return
+        data = open(path, "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/vnd.apple.mpegurl" if path.endswith(".m3u8") else "video/mp2t")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def handle_any(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -228,8 +255,16 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.reply(500)
                 return
             i = p.split("/")[2]
+            req = json.loads(body or "{}")
+            video = os.path.join(d, "video.mkv")
+            bps = os.path.getsize(video) * 8 // 120 if os.path.exists(video) else 0
+            cap = req.get("MaxStreamingBitrate") or 0
+            xcode = os.path.exists(os.path.join(d, "transcode")) or (0 < cap < bps)
             self.reply(200, {"PlaySessionId": "PS1", "MediaSources": [{
-                "Id": "ms-" + i, "SupportsDirectPlay": True, "SupportsDirectStream": True,
+                "Id": "ms-" + i, "SupportsDirectPlay": not xcode, "SupportsDirectStream": not xcode,
+                "SupportsTranscoding": True,
+                **({"TranscodingUrl": "/videos/%s/master.m3u8?MediaSourceId=ms-%s&PlaySessionId=PS1" % (i, i),
+                    "TranscodingSubProtocol": "hls"} if xcode else {}),
                 "DefaultAudioStreamIndex": 1, "DefaultSubtitleStreamIndex": -1,
                 "MediaStreams": [
                     {"Index": 0, "Type": "Video", "Codec": "h264"},
@@ -237,6 +272,8 @@ class H(http.server.BaseHTTPRequestHandler):
                     {"Index": 2, "Type": "Audio", "Language": "fra", "Codec": "aac", "Channels": 2},
                     {"Index": 3, "Type": "Subtitle", "Language": "eng", "Codec": "subrip"},
                     {"Index": 4, "Type": "Subtitle", "Language": "fra", "Codec": "subrip"}]}]})
+        elif p.startswith("/videos/") and (p.endswith(".m3u8") or p.endswith(".ts")):
+            self.serve_hls(p)
         elif p.startswith("/Videos/") and p.endswith("/stream"):
             self.serve_video()
         elif p.startswith("/Sessions/Playing"):
