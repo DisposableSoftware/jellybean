@@ -12,6 +12,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [appearance.md](appearance.md) | `LOOK` | Styling and display scale |
 | [design.md](design.md) | — | The design brief: scales, roles, focus, motion, screens |
 | [configuration.md](configuration.md) | `CONF` | `config.ini` and `keybindings.ini` |
+| [settings.md](settings.md) | `SET` | The settings screen and the help screen |
 | [integration.md](integration.md) | `INT` | XDG/freedesktop, desktop entry, Nix, command line, man page |
 | [account.md](account.md) | `ACCT` | Servers, discovery, sign-in (Quick Connect and password), session storage |
 | [browse.md](browse.md) | `BRW` | Home, libraries, titles (a first, shallow cut) |

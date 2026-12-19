@@ -8,7 +8,7 @@ The order of approved work: `planned` requirements, and `partial` ones with a kn
 4. `LOOK-7`: the user's `style.css`.
 5. `LOOK-4`: `flavor = gtk`.
 6. `LOOK-8`: selection contrast test.
-7. `KEY-5`, `WIN-5`: the `?` shortcut overlay.
+7. `KEY-5`, `WIN-5`, `SET-1` to `SET-10`, `CONF-11` to `CONF-13`, `PLAY-12`: the settings screen and the help screen (`spec/settings.md`).
 8. `INT-42`, `INT-43`: symbolic icon, README shape and Catppuccin credit.
 9. Packaging for the Steam Machine: done except the hardware and release checks in the backlog.
 
