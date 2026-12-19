@@ -30,6 +30,7 @@ pub const RESUME_MIN_SECONDS: f64 = 10.0;
 const TICKS: f64 = 10_000_000.0;
 /// The id of the `loadfile` command, to read its answer.
 const LOAD: u64 = 1;
+const SUB_ADD: u64 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
@@ -388,6 +389,9 @@ pub struct Player {
     guard: RefCell<Option<WatchGuard>>,
     info: RefCell<Option<PlayInfo>>,
     started: Cell<bool>,
+    /// Subtitle files still to add, one at a time: mpv numbers a track when its `sub-add`
+    /// finishes, so parallel adds can swap the ids (found against a real Jellyfin).
+    pending_subs: RefCell<std::collections::VecDeque<String>>,
     ended: Cell<bool>,
     closed: Cell<bool>,
     inhibit: Cell<u32>,
@@ -599,6 +603,7 @@ pub fn play(
         guard: RefCell::new(None),
         info: RefCell::new(None),
         started: Cell::new(false),
+        pending_subs: RefCell::new(Default::default()),
         ended: Cell::new(false),
         closed: Cell::new(false),
         inhibit: Cell::new(0),
@@ -1000,6 +1005,7 @@ impl Player {
                     self.update_wait();
                 }
                 Event::Reply(LOAD, code) if code < 0 => self.trouble(code),
+                Event::Reply(SUB_ADD, _) => self.add_next_subtitle(),
                 Event::EndFile(EndReason::Eof)
                     if ended_early(self.position.get(), self.duration.get()) =>
                 {
@@ -1083,13 +1089,25 @@ impl Player {
     /// External subtitle files, added in the background after the file's own tracks
     /// (`PLAY-6`); the choice is applied when their tracks appear.
     fn add_external_subtitles(&self) {
-        let info = self.info.borrow();
-        let Some(info) = info.as_ref() else { return };
-        let mpv = self.mpv.borrow();
-        for s in tracks::in_mpv_order(&info.streams, StreamKind::Subtitle) {
-            if let Some(url) = &s.external_url {
-                let _ = mpv.command_async(0, &["sub-add", url, "auto"]);
-            }
+        {
+            let info = self.info.borrow();
+            let Some(info) = info.as_ref() else { return };
+            *self.pending_subs.borrow_mut() =
+                tracks::in_mpv_order(&info.streams, StreamKind::Subtitle)
+                    .into_iter()
+                    .filter_map(|s| s.external_url.clone())
+                    .collect();
+        }
+        self.add_next_subtitle();
+    }
+
+    fn add_next_subtitle(&self) {
+        let next = self.pending_subs.borrow_mut().pop_front();
+        if let Some(url) = next {
+            let _ = self
+                .mpv
+                .borrow()
+                .command_async(SUB_ADD, &["sub-add", &url, "auto"]);
         }
     }
 
