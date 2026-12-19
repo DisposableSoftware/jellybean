@@ -418,6 +418,7 @@ pub fn server_list(nav: &Rc<Nav>) {
         Vec::new(),
         Some(options),
     );
+    crate::perf::mark("server_list", "");
     let focus = first.unwrap_or(add);
     glib::idle_add_local_once(move || {
         focus.grab_focus();

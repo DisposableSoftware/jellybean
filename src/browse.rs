@@ -89,6 +89,7 @@ impl Ctx {
                         && let Ok(texture) = gdk::Texture::from_bytes(&bytes)
                     {
                         picture.set_paintable(Some(&texture));
+                        crate::perf::mark("poster", "net");
                         if let Some(l) = letter.upgrade() {
                             l.set_visible(false);
                         }
@@ -231,6 +232,7 @@ fn failed(nav: &Rc<Nav>, server: &Server, e: &Error, status: &gtk::Label, retry:
 // ---- home (BRW-1) ------------------------------------------------------------------
 
 pub fn home(nav: &Rc<Nav>, server: &Server) {
+    crate::perf::mark("home_open", "");
     let content = body();
     let user = server
         .session
@@ -338,6 +340,7 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
                             let cards: Vec<_> = views.iter().map(|v| library_card(c, v)).collect();
                             first = first.or(cards.first().cloned());
                             rows.append(&row("Libraries", &cards));
+                            crate::perf::mark("home_content", "");
                             if let Some(f) = first {
                                 focus_later(&f);
                             }
@@ -367,6 +370,7 @@ fn library_card(c: &Rc<Ctx>, lib: &Item) -> gtk::Button {
 // ---- a library (BRW-2) -------------------------------------------------------------
 
 pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
+    crate::perf::mark("library_open", "");
     let content = body();
     content.append(&heading(&lib.name, "title-2"));
     let status = status_label();
@@ -448,6 +452,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
                                     child.set_focusable(false);
                                 }
                             }
+                            crate::perf::mark("library_content", &items.len().to_string());
                             if items.is_empty() {
                                 status.set_label("Nothing here yet");
                                 status.set_visible(true);

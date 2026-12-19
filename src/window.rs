@@ -51,6 +51,7 @@ pub fn open(app: &gtk::Application) {
     add_input_actions(&window, on_back, on_options);
     window.add_controller(keys::controller());
     window.present();
+    crate::perf::attach(&window);
 
     glib::spawn_future_local(glib::clone!(
         #[weak]

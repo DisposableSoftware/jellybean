@@ -10,6 +10,7 @@ mod jellyfin;
 mod keys;
 #[cfg(test)]
 mod layout_tests;
+mod perf;
 mod screens;
 mod self_update;
 #[cfg(test)]
@@ -30,6 +31,7 @@ fn main() -> glib::ExitCode {
         print!("{text}");
         return glib::ExitCode::SUCCESS;
     }
+    perf::init();
     // Without this, windows other than ApplicationWindows get the binary name as their
     // Wayland app_id, so compositor window rules miss dialogs.
     glib::set_prgname(Some(APP_ID));

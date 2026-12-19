@@ -55,6 +55,8 @@ src/discovery.rs   LAN discovery over UDP 7359                               ACC
 src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-9
 scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
+src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
+scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers from the fake server  PERF
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 LOOK-10 LOOK-11
 src/browse.rs      home, library and title screens, cards and poster workers           BRW-1 to BRW-6
 src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18

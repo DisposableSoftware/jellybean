@@ -5,8 +5,9 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists."""
-import http.server, json, os, struct, sys, zlib
+when DIR/expire exists. DIR/count holds the number of titles a library has (default 18),
+DIR/latency the milliseconds every answer waits and DIR/poster-latency the same for posters."""
+import functools, http.server, json, os, struct, sys, time, urllib.parse, zlib
 
 d = sys.argv[1]
 AUTH = {"AccessToken": "TOK", "User": {"Id": "U1", "Name": "jellyfan"}}
@@ -20,7 +21,8 @@ TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
 
-def png(r, g, b, w=200, h=300):
+@functools.lru_cache(maxsize=None)
+def png(r, g, b, w=400, h=600):
     # A flat poster with lighter bands, as a valid PNG.
     rows = b""
     for y in range(h):
@@ -48,6 +50,14 @@ def item(i, name, year=None, mins=None, folder=False, poster=True):
 
 
 
+def knob(name):
+    try:
+        with open(os.path.join(d, name)) as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 class H(http.server.BaseHTTPRequestHandler):
     def reply(self, status, body=None):
         data = json.dumps(body).encode() if body is not None else b""
@@ -63,6 +73,9 @@ class H(http.server.BaseHTTPRequestHandler):
         with open(os.path.join(d, "log"), "a") as f:
             f.write(f"{self.command} {self.path} {self.headers.get('Authorization', '')}\n")
         p = self.path.split("?")[0]
+        pause = knob("poster-latency" if p.endswith("/Images/Primary") else "latency")
+        if pause:
+            time.sleep(int(pause) / 1000)
         if p == "/System/Info/Public":
             self.reply(200, {"Id": "fake1", "ServerName": "Fake Jelly"})
         elif p == "/QuickConnect/Enabled":
@@ -91,8 +104,16 @@ class H(http.server.BaseHTTPRequestHandler):
             if os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
             else:
-                items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
-                self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                count = knob("count")
+                total = int(count) if count else len(TITLES)
+                start = int(q.get("startIndex", ["0"])[0])
+                limit = int(q.get("limit", [str(total)])[0])
+                items = []
+                for n in range(start, min(total, start + limit)):
+                    t, y, m = TITLES[n % len(TITLES)]
+                    items.append(item("t%d" % n, "%s %05d" % (t, n) if count else t, y, m))
+                self.reply(200, {"Items": items, "TotalRecordCount": total, "StartIndex": start})
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
             body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100)
