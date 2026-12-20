@@ -68,6 +68,7 @@ src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first cho
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
 scripts/manual/layout.sh  home with focus moved along and back, a long overview (LONG=1)  LOOK-21 LOOK-22
+scripts/manual/servers.sh  twelve servers: the list scrolls with the focus and comes back  LOOK-21
 scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, bitrate cap) and start-up times  STRM
 scripts/manual/real-jellyfin.sh  the app against a real Jellyfin (nixpkgs) with ffmpeg media, behind real-proxy.py; lib-real.sh starts and stops the server  ACCT-10 ACCT-11 ACCT-12 PLAY STRM-6 STRM-7 BRW-8
 src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of tokens

@@ -714,7 +714,7 @@ pub fn page_scroll_target(
 /// A page follows the focus itself: GTK only scrolls until the widget touches the edge, and
 /// never back to the top, so a page that was scrolled down stayed clipped when the focus came
 /// back up.
-fn keep_page_focus_in_view(sc: &gtk::ScrolledWindow, content: &gtk::Widget) {
+pub(crate) fn keep_page_focus_in_view(sc: &gtk::ScrolledWindow, content: &gtk::Widget) {
     if let Some(vp) = sc.child().and_downcast::<gtk::Viewport>() {
         vp.set_scroll_to_focus(false);
     }

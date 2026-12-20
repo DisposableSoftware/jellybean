@@ -385,13 +385,28 @@ fn text_button(label: &str) -> gtk::Button {
     gtk::Button::with_label(label)
 }
 
+/// A list that is as tall as its rows, up to half the window, then scrolls; it follows the focus
+/// with room around it and comes back to the top (`LOOK-21`). The server list showed a 120 px
+/// slit, with the first row's outline cut and the rest hidden.
 fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder()
+    let sc = gtk::ScrolledWindow::builder()
         .child(child)
         .focusable(false)
         .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
         .min_content_height(120)
-        .build()
+        .build();
+    sc.add_tick_callback(|sc, _| {
+        if let Some(h) = sc.root().and_downcast::<gtk::Window>().map(|w| w.height()) {
+            let max = (h / 2).max(240);
+            if sc.max_content_height() != max {
+                sc.set_max_content_height(max);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
+    crate::browse::keep_page_focus_in_view(&sc, child.upcast_ref());
+    sc
 }
 
 // --- The server list (ACCT-1 to ACCT-4) ---------------------------------------------
