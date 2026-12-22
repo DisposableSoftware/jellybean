@@ -11,6 +11,7 @@ byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback ma
 DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; paged with
 startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/boxset adds a BoxSet, box1, first in the plain library list (it holds six titles); sort, filters and name ranges work with DIR/count; POST /UserItems/<id>/UserData writes DIR/removed-<id>, which takes the item out of Continue Watching. DIR/extra-rows makes Next Up and Latest answer with titles.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
+Remote subtitles (`PLAY-14` to `PLAY-17`): RemoteSearch answers three results (flags: no-subtitle-mgmt and non-admin change /Users/Me Policy; no-provider answers an empty list, search-403 and search-fail refuse, download-fail refuses the download; slow-refresh keeps the new file out of the first PlaybackInfo after a download; save-off turns SaveSubtitlesWithMedia off in /Library/VirtualFolders). A download adds an external stream (index 5, ...) to PlaybackInfo and serves it at its DeliveryUrl.
 drop-now (a stream request is cut at once and a running one at its next chunk; remove the file to let streams through), transcode (PlaybackInfo
 answers with a TranscodingUrl for the HLS files in DIR/hls/; it also does when the request caps MaxStreamingBitrate below video.mkv's bitrate).
 """
@@ -194,7 +195,9 @@ class H(http.server.BaseHTTPRequestHandler):
             self.reply(200 if ok else 401, AUTH if ok else None)
         elif p == "/Users/Me":
             ok = 'Token="TOK"' in self.headers.get("Authorization", "") and not os.path.exists(os.path.join(d, "expire"))
-            self.reply(200 if ok else 401, {} if ok else None)
+            policy = {"EnableSubtitleManagement": not os.path.exists(os.path.join(d, "no-subtitle-mgmt")),
+                      "IsAdministrator": not os.path.exists(os.path.join(d, "non-admin"))}
+            self.reply(200 if ok else 401, {"Policy": policy} if ok else None)
         elif p == "/UserViews":
             self.reply(200, {"Items": [item("lib%d" % n, name, folder=True, poster=(n == 0)) for n, (name, _) in enumerate(LIBS)], "TotalRecordCount": len(LIBS)})
         elif p == "/UserItems/Resume":
@@ -302,6 +305,48 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+        elif p.startswith("/Items/") and "/RemoteSearch/Subtitles/" in p:
+            parts = p.split("/")
+            if self.command == "GET":
+                if os.path.exists(os.path.join(d, "search-403")):
+                    self.reply(403)
+                elif os.path.exists(os.path.join(d, "search-fail")):
+                    self.reply(500)
+                elif os.path.exists(os.path.join(d, "no-provider")):
+                    self.reply(200, [])
+                else:
+                    lang = parts[-1]
+                    self.reply(200, [
+                        {"Id": "os-%s-%d" % (lang, n), "Name": name, "ProviderName": "OpenSubtitles", "Format": "srt",
+                         "ThreeLetterISOLanguageName": lang, "CommunityRating": rating, "DownloadCount": dl,
+                         "HearingImpaired": hi, "IsHashMatch": n == 1}
+                        for n, (name, rating, dl, hi) in enumerate([
+                            ("Alien.1979.REMASTERED.1080p.BluRay", 8.5, 12040, False),
+                            ("Alien (1979) Director's Cut SDH", 7.2, 530, True),
+                            ("Alien.1979.720p.WEB", 0, 0, False)], 1)])
+            elif os.path.exists(os.path.join(d, "download-fail")):
+                self.reply(500)
+            else:
+                with open(os.path.join(d, "downloaded"), "a") as f:
+                    f.write(parts[-1].split("-")[1] + "\n")
+                for flag in ("skipped",):
+                    if os.path.exists(os.path.join(d, flag)):
+                        os.remove(os.path.join(d, flag))
+                self.reply(204)
+        elif p == "/Library/VirtualFolders":
+            on = not os.path.exists(os.path.join(d, "save-off"))
+            self.reply(200, [{"Name": "Movies", "Locations": ["/media/movies"],
+                              "LibraryOptions": {"SaveSubtitlesWithMedia": on}}])
+        elif p.startswith("/Videos/") and "/Subtitles/" in p and p.endswith("/Stream.srt"):
+            lines = []
+            for i in range(120):
+                lines.append("%d\n00:%02d:%02d,000 --> 00:%02d:%02d,900\nDownloaded subtitle line\n\n" % (i, i // 60, i % 60, i // 60, i % 60))
+            data = "".join(lines).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-subrip")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
         elif p.startswith("/Items/") and p.endswith("/PlaybackInfo"):
             if os.path.exists(os.path.join(d, "fail-playback")):
                 self.reply(500)
@@ -312,8 +357,18 @@ class H(http.server.BaseHTTPRequestHandler):
             bps = os.path.getsize(video) * 8 // 120 if os.path.exists(video) else 0
             cap = req.get("MaxStreamingBitrate") or 0
             xcode = os.path.exists(os.path.join(d, "transcode")) or (0 < cap < bps)
+            extra = []
+            got = os.path.join(d, "downloaded")
+            if os.path.exists(got):
+                if os.path.exists(os.path.join(d, "slow-refresh")) and not os.path.exists(os.path.join(d, "skipped")):
+                    open(os.path.join(d, "skipped"), "w").close()
+                else:
+                    for n, lang in enumerate(open(got).read().split()):
+                        extra.append({"Index": 5 + n, "Type": "Subtitle", "Language": lang, "Codec": "srt", "IsExternal": True,
+                                      "DeliveryMethod": "External",
+                                      "DeliveryUrl": "/Videos/%s/ms-%s/Subtitles/%d/0/Stream.srt" % (i, i, 5 + n)})
             self.reply(200, {"PlaySessionId": "PS1", "MediaSources": [{
-                "Id": "ms-" + i, "SupportsDirectPlay": not xcode, "SupportsDirectStream": not xcode,
+                "Id": "ms-" + i, "Path": "/media/movies/Alien (1979)/Alien.mkv", "SupportsDirectPlay": not xcode, "SupportsDirectStream": not xcode,
                 "SupportsTranscoding": True,
                 **({"TranscodingUrl": "/videos/%s/master.m3u8?MediaSourceId=ms-%s&PlaySessionId=PS1" % (i, i),
                     "TranscodingSubProtocol": "hls"} if xcode else {}),
@@ -323,7 +378,7 @@ class H(http.server.BaseHTTPRequestHandler):
                     {"Index": 1, "Type": "Audio", "Language": "eng", "Codec": "aac", "Channels": 2, "IsDefault": True},
                     {"Index": 2, "Type": "Audio", "Language": "fra", "Codec": "aac", "Channels": 2},
                     {"Index": 3, "Type": "Subtitle", "Language": "eng", "Codec": "subrip"},
-                    {"Index": 4, "Type": "Subtitle", "Language": "fra", "Codec": "subrip"}]}]})
+                    {"Index": 4, "Type": "Subtitle", "Language": "fra", "Codec": "subrip"}] + extra}]})
         elif p.startswith("/videos/") and (p.endswith(".m3u8") or p.endswith(".ts")):
             self.serve_hls(p)
         elif p.startswith("/Videos/") and p.endswith("/stream"):

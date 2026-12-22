@@ -759,6 +759,8 @@ fn classify(e: &glib::Error) -> Error {
 
 pub mod playback;
 pub use playback::*;
+pub mod subtitles;
+pub use subtitles::*;
 
 #[cfg(test)]
 mod tests;

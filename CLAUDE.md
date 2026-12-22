@@ -65,7 +65,9 @@ src/mpv.rs         the hand-written libmpv binding: async commands, render API, 
 src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
 src/screensaver.rs  the org.freedesktop.ScreenSaver Inhibit/UnInhibit hold (Game Mode)  PLAY-13
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
-src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
+src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice, remote subtitle labels, the new file after a download   PLAY-6 PLAY-12 PLAY-15 to PLAY-17
+src/jellyfin/subtitles.rs  remote subtitle search and download, the account's rights, the library's save option   PLAY-14 to PLAY-17
+scripts/manual/subtitles.sh  Find subtitles against the fake server: results, states, a download, the save note   PLAY-14 to PLAY-17
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys; fake-screensaver.py is the fake org.freedesktop.ScreenSaver  PLAY PLAY-13
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
 scripts/manual/layout.sh  home with focus moved along and back, a long overview (LONG=1)  LOOK-21 LOOK-22

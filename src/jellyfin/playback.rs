@@ -35,6 +35,8 @@ pub struct Stream {
 pub struct PlayInfo {
     pub item_id: String,
     pub media_source_id: String,
+    /// The file on the server, for `PLAY-17`.
+    pub path: String,
     pub play_session_id: String,
     /// What libmpv plays; it never holds the token (`PLAY-2`).
     pub url: String,
@@ -167,6 +169,7 @@ pub fn parse_play_info(address: &str, item_id: &str, v: &Value) -> Result<PlayIn
         return Ok(PlayInfo {
             item_id: item_id.to_owned(),
             media_source_id: ms.to_owned(),
+            path: s["Path"].as_str().unwrap_or_default().to_owned(),
             play_session_id: session,
             url,
             method,

@@ -926,3 +926,37 @@ fn a_real_servers_answer_gives_the_subtitle_file_without_the_token() {
         "http://s/a.m3u8?x=1&y=2"
     );
 }
+
+#[test]
+fn subtitles_are_searched_and_downloaded_by_item_and_language() {
+    crate::test_support::warm_up();
+    let f = fake(&[
+        (
+            "GET /Items/it1/RemoteSearch/Subtitles/eng",
+            &[(
+                200,
+                r#"[{"Id":"s1","Name":"N","ProviderName":"OpenSubtitles","Format":"srt","ThreeLetterISOLanguageName":"eng"}]"#,
+            )],
+        ),
+        ("POST /Items/it1/RemoteSearch/Subtitles/s1", &[(204, "")]),
+        ("GET /Items/it2/RemoteSearch/Subtitles/eng", &[(403, "")]),
+        (
+            "GET /Users/Me",
+            &[(
+                200,
+                r#"{"Policy":{"EnableSubtitleManagement":false,"IsAdministrator":true}}"#,
+            )],
+        ),
+    ]);
+    let c = Client::new("dev");
+    let found = run(c.search_subtitles(&f.address, "tok", "it1", "eng")).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].provider, "OpenSubtitles");
+    run(c.download_subtitle(&f.address, "tok", "it1", &found[0].id)).unwrap();
+    assert!(f.reqs.lock().unwrap()[0].auth.contains("Token=\"tok\""));
+    let denied = run(c.search_subtitles(&f.address, "tok", "it2", "eng"));
+    assert!(matches!(denied, Err(Error::Status(403))));
+    let a = run(c.account(&f.address, "tok")).unwrap();
+    assert!(!a.manages_subtitles && a.is_admin);
+    assert!(parse_account(&serde_json::json!({})).manages_subtitles);
+}
