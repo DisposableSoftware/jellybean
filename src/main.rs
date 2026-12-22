@@ -17,6 +17,7 @@ mod mpv;
 mod perf;
 mod player;
 mod screens;
+mod screensaver;
 mod self_update;
 mod settings;
 #[cfg(test)]
