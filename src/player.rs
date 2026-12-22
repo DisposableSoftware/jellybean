@@ -16,6 +16,18 @@ use std::ffi::c_void;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+/// How often the server is asked for the new subtitle file, and the wait between (`PLAY-16`).
+const LISTING_ASKS: u32 = 10;
+const LISTING_WAIT: Duration = Duration::from_secs(1);
+
+/// What the subtitle finder shows under its language row (`PLAY-15`).
+enum Finder {
+    Line(&'static str),
+    Message(String),
+    Results(Vec<crate::jellyfin::RemoteSubtitle>),
+    Downloading,
+}
+
 /// How far `seek-back` and `seek-forward` jump (`PLAY-4`).
 pub const SEEK_SECONDS: f64 = 10.0;
 /// The overlay stays this long after the last key (`PLAY-4`).
@@ -375,6 +387,15 @@ pub struct Player {
     times: gtk::Label,
     state: gtk::Label,
     picker: RefCell<Option<gtk::ScrolledWindow>>,
+    finder_note: RefCell<Option<gtk::Label>>,
+    /// The account's rights (`PLAY-14`), known once `GET /Users/Me` answers.
+    account: Cell<Option<crate::jellyfin::Account>>,
+    /// The language of the subtitle finder (`PLAY-15`).
+    finder_language: RefCell<String>,
+    /// Where the server keeps a download (`PLAY-17`).
+    save_note: RefCell<Option<&'static str>>,
+    /// Counts finder screens, so an answer for a closed one is dropped.
+    finder_gen: Cell<u32>,
     error: RefCell<Option<gtk::Box>>,
     item: RefCell<Item>,
     start_seconds: Cell<f64>,
@@ -590,6 +611,11 @@ pub fn play(
         times,
         state,
         picker: RefCell::new(None),
+        finder_note: RefCell::new(None),
+        account: Cell::new(None),
+        finder_language: RefCell::new(String::new()),
+        save_note: RefCell::new(None),
+        finder_gen: Cell::new(0),
         error: RefCell::new(None),
         item: RefCell::new(item.clone()),
         start_seconds: Cell::new(start_seconds),
@@ -700,6 +726,13 @@ pub fn play(
         player,
         async move {
             player.start(start_seconds).await;
+        }
+    ));
+    nav.spawn_on_top(glib::clone!(
+        #[weak]
+        player,
+        async move {
+            player.learn_account().await;
         }
     ));
     nav.spawn_on_top(glib::clone!(
@@ -1206,9 +1239,27 @@ impl Player {
             }
             list.append(&b);
         }
+        if self.account.get().is_none_or(|a| a.manages_subtitles) {
+            let b = Self::choice_button("Find subtitles", false);
+            let weak = Rc::downgrade(self);
+            b.connect_clicked(move |_| {
+                if let Some(p) = weak.upgrade() {
+                    p.open_finder();
+                }
+            });
+            list.append(&b);
+        }
+        self.present(&list, focus);
+    }
+
+    /// Puts a list in the picker's place (`PLAY-6`, `PLAY-15`).
+    fn present(&self, list: &gtk::Box, focus: Option<gtk::Button>) {
+        if let Some(old) = self.picker.borrow_mut().take() {
+            self.layers.remove_overlay(&old);
+        }
         let max = (self.layers.height() * 8 / 10).max(200);
         let scroller = gtk::ScrolledWindow::builder()
-            .child(&list)
+            .child(list)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
             .propagate_natural_width(true)
@@ -1224,7 +1275,248 @@ impl Player {
         }
     }
 
+    async fn learn_account(self: &Rc<Self>) {
+        let Some(s) = self.server.session.clone() else {
+            return;
+        };
+        if let Ok(a) = self
+            .nav
+            .shared
+            .client
+            .account(&self.server.address, &s.token)
+            .await
+        {
+            self.account.set(Some(a));
+        }
+    }
+
+    /// `Find subtitles` (`PLAY-14`, `PLAY-15`, `PLAY-17`).
+    fn open_finder(self: &Rc<Self>) {
+        let wanted = crate::settings::track_prefs().subtitle_language;
+        *self.finder_language.borrow_mut() = tracks::search_language(&wanted);
+        *self.save_note.borrow_mut() = None;
+        self.finder_gen.set(self.finder_gen.get() + 1);
+        let gen_ = self.finder_gen.get();
+        if self.account.get().is_some_and(|a| a.is_admin)
+            && let Some(s) = self.server.session.clone()
+        {
+            let me = self.clone();
+            glib::spawn_future_local(async move {
+                let client = &me.nav.shared.client;
+                let Ok(folders) = client.virtual_folders(&me.server.address, &s.token).await else {
+                    return;
+                };
+                let path = me.info.borrow().as_ref().map(|i| i.path.clone());
+                let note = path
+                    .and_then(|p| crate::jellyfin::save_with_media(&folders, &p))
+                    .and_then(|on| tracks::save_note(Some(on)));
+                if me.finder_gen.get() == gen_ && note.is_some() {
+                    *me.save_note.borrow_mut() = note;
+                    me.refresh_finder_note();
+                }
+            });
+        }
+        self.search_subtitles();
+    }
+
+    fn refresh_finder_note(self: &Rc<Self>) {
+        if let Some(l) = self.finder_note.borrow().as_ref() {
+            l.set_label(self.save_note.borrow().unwrap_or_default());
+            l.set_visible(self.save_note.borrow().is_some());
+        }
+    }
+
+    fn search_subtitles(self: &Rc<Self>) {
+        self.show_finder(Finder::Line("Searching..."));
+        let gen_ = self.finder_gen.get();
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            let Some(s) = me.server.session.clone() else {
+                return;
+            };
+            let language = me.finder_language.borrow().clone();
+            let item_id = me.item.borrow().id.clone();
+            let found = me
+                .nav
+                .shared
+                .client
+                .search_subtitles(&me.server.address, &s.token, &item_id, &language)
+                .await;
+            if me.finder_gen.get() != gen_ {
+                return;
+            }
+            let name = tracks::language_name(&language);
+            match found {
+                Ok(list) if list.is_empty() => me.show_finder(Finder::Message(format!(
+                    "No subtitles found for {name}. If the server has no subtitle provider, it answers the same; an administrator adds one in the server's plugins."
+                ))),
+                Ok(list) => me.show_finder(Finder::Results(list)),
+                Err(Error::Unauthorized) => screens::session_ended(&me.nav, &me.server),
+                Err(Error::Status(403)) => me.show_finder(Finder::Message(
+                    "This account may not search for subtitles".into(),
+                )),
+                Err(e) => me.show_finder(Finder::Message(format!(
+                    "Can't search for subtitles: {}",
+                    e.describe(&me.server.name)
+                ))),
+            }
+        });
+    }
+
+    fn show_finder(self: &Rc<Self>, view: Finder) {
+        let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        list.append(
+            &gtk::Label::builder()
+                .label("Find subtitles")
+                .halign(gtk::Align::Start)
+                .css_classes(["heading", "dim-label"])
+                .build(),
+        );
+        let note = gtk::Label::builder()
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(60)
+            .css_classes(["dim-label"])
+            .label(self.save_note.borrow().unwrap_or_default())
+            .visible(self.save_note.borrow().is_some())
+            .build();
+        list.append(&note);
+        *self.finder_note.borrow_mut() = Some(note);
+        let mut focus: Option<gtk::Button> = None;
+        let language = Self::choice_button(
+            &format!(
+                "Language: {}",
+                tracks::language_name(&self.finder_language.borrow())
+            ),
+            false,
+        );
+        language.set_sensitive(!matches!(view, Finder::Downloading));
+        let weak = Rc::downgrade(self);
+        language.connect_clicked(move |_| {
+            if let Some(p) = weak.upgrade() {
+                let next = tracks::next_search_language(&p.finder_language.borrow());
+                *p.finder_language.borrow_mut() = next;
+                p.finder_gen.set(p.finder_gen.get() + 1);
+                p.search_subtitles();
+            }
+        });
+        list.append(&language);
+        match view {
+            Finder::Line(text) => list.append(&Self::finder_text(text)),
+            Finder::Downloading => list.append(&Self::finder_text("Downloading...")),
+            Finder::Message(text) => {
+                list.append(&Self::finder_text(&text));
+                let back = Self::choice_button("Back", false);
+                let weak = Rc::downgrade(self);
+                back.connect_clicked(move |_| {
+                    if let Some(p) = weak.upgrade() {
+                        p.close_picker();
+                    }
+                });
+                list.append(&back);
+                focus = Some(back);
+            }
+            Finder::Results(results) => {
+                for r in results {
+                    let b = Self::choice_button(&tracks::remote_label(&r), false);
+                    let weak = Rc::downgrade(self);
+                    b.connect_clicked(move |_| {
+                        if let Some(p) = weak.upgrade() {
+                            p.download_subtitle(r.clone());
+                        }
+                    });
+                    if focus.is_none() {
+                        focus = Some(b.clone());
+                    }
+                    list.append(&b);
+                }
+            }
+        }
+        self.present(&list, focus.or(Some(language)));
+    }
+
+    fn finder_text(text: &str) -> gtk::Label {
+        gtk::Label::builder()
+            .label(text)
+            .halign(gtk::Align::Start)
+            .xalign(0.0)
+            .wrap(true)
+            .max_width_chars(60)
+            .build()
+    }
+
+    /// Downloads one result, waits for the server to list the new file, and plays with it
+    /// (`PLAY-16`).
+    fn download_subtitle(self: &Rc<Self>, sub: crate::jellyfin::RemoteSubtitle) {
+        self.show_finder(Finder::Downloading);
+        let gen_ = self.finder_gen.get();
+        let me = self.clone();
+        glib::spawn_future_local(async move {
+            let Some(s) = me.server.session.clone() else {
+                return;
+            };
+            let item_id = me.item.borrow().id.clone();
+            let before = me
+                .info
+                .borrow()
+                .as_ref()
+                .map(|i| i.streams.clone())
+                .unwrap_or_default();
+            let done = me
+                .nav
+                .shared
+                .client
+                .download_subtitle(&me.server.address, &s.token, &item_id, &sub.id)
+                .await;
+            match done {
+                Ok(()) => {}
+                Err(Error::Unauthorized) => {
+                    screens::session_ended(&me.nav, &me.server);
+                    return;
+                }
+                Err(e) => {
+                    if me.finder_gen.get() == gen_ {
+                        me.show_finder(Finder::Message(format!(
+                            "Can't download the subtitles: {}",
+                            e.describe(&me.server.name)
+                        )));
+                    }
+                    return;
+                }
+            }
+            for attempt in 0..LISTING_ASKS {
+                if attempt > 0 {
+                    glib::timeout_future(LISTING_WAIT).await;
+                }
+                if me.finder_gen.get() != gen_ || me.closed.get() {
+                    return;
+                }
+                let req = PlaybackRequest {
+                    max_bitrate: max_bitrate_bps(crate::settings::live().max_bitrate_mbps),
+                    transcode: me.transcoding.get(),
+                    ..PlaybackRequest::default()
+                };
+                let Ok(info) = me.ask(&s, &item_id, &req).await else {
+                    continue;
+                };
+                if let Some(index) = tracks::new_subtitle(&before, &info.streams, &sub.language) {
+                    me.close_picker();
+                    me.subtitle.set(Some(index));
+                    me.reload();
+                    return;
+                }
+            }
+            if me.finder_gen.get() == gen_ {
+                me.show_finder(Finder::Message(
+                    "The server saved the subtitles but has not listed them yet; pick them from the list in a moment".into(),
+                ));
+            }
+        });
+    }
+
     fn close_picker(&self) {
+        self.finder_gen.set(self.finder_gen.get() + 1);
         if let Some(p) = self.picker.borrow_mut().take() {
             self.layers.remove_overlay(&p);
         }

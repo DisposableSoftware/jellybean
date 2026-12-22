@@ -2,7 +2,7 @@
 //! map to libmpv's track ids, and what is chosen first.
 
 use crate::config::SubtitleMode;
-use crate::jellyfin::{PlayInfo, Stream, StreamKind};
+use crate::jellyfin::{PlayInfo, RemoteSubtitle, Stream, StreamKind};
 
 pub fn language_name(code: &str) -> String {
     let name = match code.to_ascii_lowercase().as_str() {
@@ -112,6 +112,116 @@ pub fn mpv_subtitle_id(info: &PlayInfo, index: i64) -> Option<i64> {
         .map(|p| p as i64 + 1)
 }
 
+/// The three-letter code Jellyfin's subtitle search takes (`PLAY-15`).
+pub fn search_language(code: &str) -> String {
+    let c = code.to_ascii_lowercase();
+    match c.as_str() {
+        "" | "server" => "eng".into(),
+        "en" => "eng".into(),
+        "fr" | "fre" => "fra".into(),
+        "de" | "ger" => "deu".into(),
+        "es" => "spa".into(),
+        "it" => "ita".into(),
+        "pt" => "por".into(),
+        "nl" | "dut" => "nld".into(),
+        "sv" => "swe".into(),
+        "ru" => "rus".into(),
+        "ja" => "jpn".into(),
+        "ko" => "kor".into(),
+        "zh" | "chi" => "zho".into(),
+        _ => c,
+    }
+}
+
+/// The next language in Settings' list after `current` (`PLAY-15`).
+pub fn next_search_language(current: &str) -> String {
+    let list = crate::settings::SUBTITLE_SEARCH_LANGUAGES;
+    let at = list.iter().position(|l| *l == current);
+    list[at.map_or(0, |i| (i + 1) % list.len())].to_owned()
+}
+
+fn thousands(n: i64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// `Name · OpenSubtitles · SRT · 8.5 · 1,204 downloads · hearing impaired` (`PLAY-15`).
+pub fn remote_label(s: &RemoteSubtitle) -> String {
+    let mut parts = vec![if s.name.is_empty() {
+        "Unnamed".to_owned()
+    } else {
+        s.name.clone()
+    }];
+    if !s.provider.is_empty() {
+        parts.push(s.provider.clone());
+    }
+    if !s.format.is_empty() {
+        parts.push(s.format.to_uppercase());
+    }
+    if let Some(r) = s.rating {
+        parts.push(format!("{r:.1}"));
+    }
+    if let Some(d) = s.downloads {
+        parts.push(format!("{} downloads", thousands(d)));
+    }
+    for (on, text) in [
+        (s.hearing_impaired, "hearing impaired"),
+        (s.forced, "forced"),
+        (s.machine_translated, "machine translated"),
+    ] {
+        if on {
+            parts.push(text.into());
+        }
+    }
+    parts.join(" · ")
+}
+
+/// The subtitle file a download added (`PLAY-16`): none until there are more files than
+/// before. A server that renumbers its streams changes every address, so the file in the
+/// downloaded language that was not listed before wins, else the last one in that language.
+pub fn new_subtitle(before: &[Stream], after: &[Stream], language: &str) -> Option<i64> {
+    let files = |s: &[Stream]| -> Vec<Stream> {
+        s.iter()
+            .filter(|s| s.kind == StreamKind::Subtitle && s.external_url.is_some())
+            .cloned()
+            .collect()
+    };
+    let (old, new) = (files(before), files(after));
+    if new.len() <= old.len() {
+        return None;
+    }
+    let in_language: Vec<&Stream> = new
+        .iter()
+        .filter(|s| same_language(&s.language, language))
+        .collect();
+    let pool = if in_language.is_empty() {
+        new.iter().collect()
+    } else {
+        in_language
+    };
+    pool.iter()
+        .find(|s| !old.iter().any(|o| o.external_url == s.external_url))
+        .or(pool.last())
+        .map(|s| s.index)
+}
+
+/// The finder's line about where the file goes (`PLAY-17`).
+pub fn save_note(on: Option<bool>) -> Option<&'static str> {
+    match on? {
+        true => Some("Saved next to the video"),
+        false => Some(
+            "The server keeps it in its own data folder, not next to the video. An administrator can turn on \"Save subtitles with media\" in the library settings.",
+        ),
+    }
+}
+
 /// What the user wants chosen first (`PLAY-12`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prefs {
@@ -217,6 +327,7 @@ mod tests {
         PlayInfo {
             item_id: "i".into(),
             media_source_id: "m".into(),
+            path: String::new(),
             play_session_id: "p".into(),
             url: String::new(),
             method: PlayMethod::DirectPlay,
@@ -392,5 +503,89 @@ mod tests {
             Some(3),
             "no such track"
         );
+    }
+}
+
+#[cfg(test)]
+mod remote_tests {
+    use super::*;
+    use crate::jellyfin::{parse_remote_subtitles, save_with_media};
+    use serde_json::json;
+
+    fn file(index: i64, lang: &str, url: &str) -> Stream {
+        Stream {
+            index,
+            kind: StreamKind::Subtitle,
+            language: lang.into(),
+            codec: "subrip".into(),
+            title: String::new(),
+            channels: None,
+            is_default: false,
+            external_url: Some(url.into()),
+        }
+    }
+
+    #[test]
+    fn a_result_reads_with_provider_rating_downloads_and_flags() {
+        let v = json!([{
+            "Id": "a", "Name": "Alien.1979.BluRay", "ProviderName": "OpenSubtitles",
+            "Format": "srt", "ThreeLetterISOLanguageName": "eng", "CommunityRating": 8.46,
+            "DownloadCount": 1204567, "HearingImpaired": true, "AiTranslated": true
+        }, { "Id": "", "Name": "no id" }, { "Id": "b" }]);
+        let r = parse_remote_subtitles(&v);
+        assert_eq!(r.len(), 2);
+        assert_eq!(
+            remote_label(&r[0]),
+            "Alien.1979.BluRay · OpenSubtitles · SRT · 8.5 · 1,204,567 downloads · hearing impaired · machine translated"
+        );
+        assert_eq!(remote_label(&r[1]), "Unnamed");
+    }
+
+    #[test]
+    fn the_search_language_is_three_letters_and_steps_through_the_list() {
+        assert_eq!(search_language("en"), "eng");
+        assert_eq!(search_language("server"), "eng");
+        assert_eq!(search_language(""), "eng");
+        assert_eq!(search_language("fra"), "fra");
+        assert_eq!(next_search_language("eng"), "fra");
+        assert_eq!(next_search_language("zho"), "eng");
+        assert_eq!(next_search_language("xxx"), "eng");
+    }
+
+    #[test]
+    fn the_new_subtitle_is_the_file_that_was_not_listed_before() {
+        let before = vec![file(3, "eng", "u3")];
+        assert_eq!(new_subtitle(&before, &before, "eng"), None);
+        let after = vec![
+            file(3, "eng", "u3"),
+            file(4, "fra", "u4"),
+            file(5, "eng", "u5"),
+        ];
+        assert_eq!(new_subtitle(&before, &after, "eng"), Some(5));
+        assert_eq!(new_subtitle(&before, &after, "fra"), Some(4));
+        // The server renumbered every stream: each address changed, the last one in the
+        // language wins.
+        let renumbered = vec![file(4, "eng", "v4"), file(5, "eng", "v5")];
+        assert_eq!(new_subtitle(&before, &renumbered, "eng"), Some(4));
+    }
+
+    #[test]
+    fn the_save_location_follows_the_library_option() {
+        let folders = json!([
+            {"Locations": ["/media"], "LibraryOptions": {"SaveSubtitlesWithMedia": false}},
+            {"Locations": ["/media/movies/"], "LibraryOptions": {"SaveSubtitlesWithMedia": true}},
+        ]);
+        let p = "/media/movies/Alien (1979)/Alien.mkv";
+        assert_eq!(save_with_media(&folders, p), Some(true));
+        assert_eq!(save_with_media(&folders, "/media/shows/a.mkv"), Some(false));
+        assert_eq!(save_with_media(&folders, "/mediax/a.mkv"), None);
+        assert_eq!(save_with_media(&json!(null), p), None);
+        assert_eq!(save_note(Some(true)), Some("Saved next to the video"));
+        assert!(
+            save_note(Some(false))
+                .unwrap()
+                .contains("not next to the video")
+        );
+        assert_eq!(save_note(None), None);
     }
 }

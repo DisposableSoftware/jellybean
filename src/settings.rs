@@ -112,11 +112,14 @@ pub fn bitrate_options(current_mbps: u32) -> (Options, usize) {
     with_current(o, &current_mbps.to_string(), |v| format!("{v} Mbps"))
 }
 
+/// The languages the subtitle finder steps through (`PLAY-15`): Settings' list without `Server default`.
+pub const SUBTITLE_SEARCH_LANGUAGES: [&str; 12] = [
+    "eng", "fra", "deu", "spa", "ita", "por", "nld", "swe", "rus", "jpn", "kor", "zho",
+];
+
 pub fn language_options(current: &str) -> (Options, usize) {
     let mut o = vec![("Server default".to_owned(), "server".to_owned())];
-    for code in [
-        "eng", "fra", "deu", "spa", "ita", "por", "nld", "swe", "rus", "jpn", "kor", "zho",
-    ] {
+    for code in SUBTITLE_SEARCH_LANGUAGES {
         o.push((tracks::language_name(code), code.to_owned()));
     }
     let current = if current.is_empty() {
