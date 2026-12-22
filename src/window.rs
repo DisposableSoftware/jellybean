@@ -6,7 +6,7 @@ use gtk::{gio, glib, prelude::*};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// Opens a main window (`WIN-1`): the server list (`ACCT-1`), once the saved servers
+/// Opens a main window (`WIN-1`): the server in use (`ACCT-19`), once the saved servers
 /// are read.
 pub fn open(app: &gtk::Application) {
     let cfg = config::get();
@@ -78,7 +78,7 @@ pub fn open(app: &gtk::Application) {
         async move {
             let shared = screens::shared().await;
             let n = Nav::new(&window, shared);
-            n.show_list();
+            n.start();
             *nav.borrow_mut() = Some(n);
         }
     ));

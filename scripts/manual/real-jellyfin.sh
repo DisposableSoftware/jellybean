@@ -39,7 +39,7 @@ ACC=$XDG_STATE_HOME/jellybean/accounts.ini
 # ended, a wrong password, then the right one.
 real_api POST /System/Configuration "$(real_api GET /System/Configuration | jq '.QuickConnectAvailable=true')" >/dev/null
 launch "$T/cfg"; sleep 1
-keys -k Return; sleep 0.5; keys -k Return; sleep 0.5
+keys -k Return; sleep 0.5            # Add server is the first screen: Enter address
 keys "127.0.0.1:$PORT"; keys -k Return; sleep 3
 shot "$OUT/real-0a-quick-connect.png"
 check "the real server answered Quick Connect (ACCT-10)" 1 "$(asked 'POST /QuickConnect/Initiate')"
@@ -53,11 +53,11 @@ check "the token is one the server knows (ACCT-10, ACCT-15)" 200 "$(curl -s -o /
 cleanup; sleep 1
 touch "$P/revoke"                  # the server stops accepting the token
 launch "$T/cfg"; sleep 1
-keys -k Return; sleep 3
+sleep 3
 shot "$OUT/real-0c-revoked.png"
 check "a 401 drops the token (ACCT-12)" no "$(grep -q 'token=' "$ACC" && echo yes || echo no)"
 rm -f "$P/revoke"
-keys -k Return; sleep 1.5            # the sign-in screen: Quick Connect again, then the password form
+sleep 1.5                           # start-up opened the sign-in screen: Quick Connect, then the password form
 keys -k Return; sleep 0.5
 keys "$REAL_USER"; keys -k Return
 keys "wrong"; keys -k Return; sleep 3
@@ -71,7 +71,6 @@ check "no password on disk (ACCT-11)" no "$(grep -qF "$REAL_PASS" "$ACC" && echo
 cleanup; sleep 1
 real_api DELETE "/UserPlayedItems/$(item_id 'Test Movie')?userId=$REAL_UID" >/dev/null
 launch "$T/cfg"; sleep 2
-keys -k Return
 for _ in $(seq 50); do grep -q "UserViews" "$P/log" 2>/dev/null && break; sleep 0.2; done
 sleep 3
 shot "$OUT/real-1-home.png"
@@ -103,7 +102,7 @@ check "the server holds a resume position and not watched (PLAY-5, PLAY-7)" yes 
 cleanup; sleep 1
 printf '[window]\nfullscreen = true\n\n[playback]\nmax_bitrate = 1\n' >"$T/cfg/jellybean/config.ini"
 launch "$T/cfg"; sleep 2
-keys -k Return; sleep 4
+sleep 4
 for _ in 1 2 3 4; do keys -k Right; done
 keys -k Return; sleep 2
 shot "$OUT/real-7-title-resume.png"
@@ -133,7 +132,7 @@ cleanup; sleep 1
 printf '[window]\nfullscreen = true\n' >"$T/cfg/jellybean/config.ini"
 printf '[keybindings]\nnext = n\nprevious = p\n' >"$T/cfg/jellybean/keybindings.ini"
 launch "$T/cfg"; sleep 2
-keys -k Return; sleep 4
+sleep 4
 shot "$OUT/real-12-home-rows.png"
 keys -k Down; sleep 0.5; keys -k Return; sleep 3   # Recently Added, first card: Test Show
 shot "$OUT/real-13-seasons.png"

@@ -17,7 +17,7 @@ scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
 for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
 PORT=$(cat "$FAKE/port"); mkdir -p "$XDG_STATE_HOME/jellybean"
 printf '[device]\nid=layout\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$XDG_STATE_HOME/jellybean/accounts.ini"
-launch "$T/cfg"; sleep 2; keys -k Return
+launch "$T/cfg"; sleep 2
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 3; shot "$OUT/layout-0.png"
 keys -k Right; keys -k Right; keys -k Right; sleep 1; shot "$OUT/layout-1-right3.png"

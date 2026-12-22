@@ -69,14 +69,15 @@ src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first cho
 scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys; fake-screensaver.py is the fake org.freedesktop.ScreenSaver  PLAY PLAY-13
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
 scripts/manual/layout.sh  home with focus moved along and back, a long overview (LONG=1)  LOOK-21 LOOK-22
-scripts/manual/servers.sh  twelve servers: the list scrolls with the focus and comes back  LOOK-21
+scripts/manual/servers.sh  twelve servers: start-up opens the one in use, the list (Switch server) scrolls with the focus and comes back  LOOK-21 ACCT-19 ACCT-20
 scripts/manual/streaming.sh  fault injection (slow, throttled, cut, transcode, bitrate cap) and start-up times  STRM
 scripts/manual/real-jellyfin.sh  the app against a real Jellyfin (nixpkgs) with ffmpeg media, behind real-proxy.py; lib-real.sh starts and stops the server  ACCT-10 ACCT-11 ACCT-12 PLAY STRM-6 STRM-7 BRW-8
 src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of tokens
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 scripts/manual/library.sh  the library bar, letter jumps, a collection, Continue Watching options, poster fallback, a failing page  BRW-11 to BRW-15 PERF-5 PERF-10
-scripts/manual/unreachable.sh  home from the cache with the server gone  ACCT-12
-src/screens.rs     the screens, the way back through them, the quit card      ACCT-1 to ACCT-13, KEY-6, LOOK-23
+scripts/manual/unreachable.sh  home from the cache with the server gone, and with no cache: Try again, Switch server, Settings  ACCT-12 ACCT-21
+scripts/manual/home-update.sh  the update button on home with a newer release (a local release server)  UPD-3
+src/screens.rs     start-up (the server in use, no picker), the screens, the way back through them, the quit card, the server list behind Switch server   ACCT-1 to ACCT-13, ACCT-19 to ACCT-22, KEY-6, LOOK-23
 src/settings.rs    the settings screen, live settings, home options             SET-1 to SET-10
 src/help.rs        the keyboard shortcuts screen                              KEY-5, WIN-5
 scripts/manual/settings.sh  menu, changes written to config.ini, help, read-only symlink  SET KEY-5 WIN-5

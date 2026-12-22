@@ -49,6 +49,10 @@ OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
 export HOME=$T/home XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data
 export XDG_STATE_HOME=$T/state XDG_CACHE_HOME=$T/cache
 mkdir -p "$HOME/Applications" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME"
+# A saved server with no session: start-up opens its sign-in (ACCT-19), and Switch server reaches the
+# list, which has the update row (UPD-3). Nothing listens on port 1.
+mkdir -p "$XDG_STATE_HOME/jellybean"
+printf '[device]\nid=selfupdate\n\n[server s1]\nname=Nowhere\naddress=http://127.0.0.1:1\n' >"$XDG_STATE_HOME/jellybean/accounts.ini"
 A=$HOME/Applications/Jellybean.AppImage
 cp "$IMG" "$A"; chmod 755 "$A"
 OLD_SHA=$(sha256sum "$A" | cut -d' ' -f1)
@@ -117,6 +121,7 @@ OLD_PID=$(pids | head -1)
 echo "APPIMAGE in the app: $(tr '\0' '\n' <"/proc/$OLD_PID/environ" | grep -E '^(APPIMAGE|APPDIR|ARGV0)=' | tr '\n' ' ')"
 wait_for "the start checks the test server (UPD-2)" "grep -c 'GET /api/latest' $T/server.log" 1
 sleep 1
+switch_from_sign_in
 shot "$OUT/selfupdate-row.png"
 keys -k Up
 shot "$OUT/selfupdate-row-focus.png"

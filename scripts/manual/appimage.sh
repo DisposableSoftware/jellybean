@@ -47,7 +47,6 @@ check "keybindings.ini on the host (PKG-5)" yes "$([ -f "$T/cfg/jellybean/keybin
 
 # The app reaches the network and keeps its state on the host (PKG-5): add the fake server.
 keys -k Return; sleep 0.5
-keys -k Return; sleep 0.5
 keys "127.0.0.1:$PORT"; keys -k Return; sleep 2
 shot "$OUT/sign-in.png"
 check "the server answered (PKG-1)" yes "$(grep -q 'GET /System/Info/Public' "$FAKE/log" 2>/dev/null && echo yes)"
@@ -98,7 +97,6 @@ exec $(command -v unshare) --user --map-root-user --mount $(command -v sh) -c '$
 RUN
 chmod +x "$T/run-nonix.sh"
 BIN=$T/run-nonix.sh LOG=$T/log-play launch "$T/cfg3"; sleep 3
-keys -k Return                                       # the saved server: home
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 keys -k Return; sleep 1.5                            # the first Continue Watching card

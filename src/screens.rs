@@ -132,8 +132,13 @@ impl Nav {
         self.server.borrow().clone()
     }
 
+    /// Opens `server` as the one in use (`ACCT-20`).
     pub fn set_server(&self, server: &Server) {
         *self.server.borrow_mut() = Some(server.clone());
+        let changed = self.shared.accounts.borrow_mut().use_server(&server.id);
+        if changed {
+            self.shared.save();
+        }
     }
 
     /// The widget name of the screen on top.
@@ -345,12 +350,39 @@ impl Nav {
         }
     }
 
-    /// Drops every screen and shows the server list.
-    pub fn show_list(self: &Rc<Self>) {
+    /// What the window shows first (`ACCT-19`): the server in use, never the server list.
+    pub fn start(self: &Rc<Self>) {
+        let target = self.shared.accounts.borrow().in_use().cloned();
+        crate::perf::mark(
+            "start",
+            match &target {
+                None => "add_server",
+                Some(s) if s.session.is_none() => "sign_in",
+                Some(_) => "home",
+            },
+        );
+        match target {
+            None => add_server(self),
+            Some(server) => open_server(self, &server.id),
+        }
+    }
+
+    /// Drops every screen.
+    pub(crate) fn clear(&self) {
         *self.server.borrow_mut() = None;
         while !self.pages.borrow().is_empty() {
             self.pop_one();
         }
+    }
+
+    /// Drops every screen and shows the server list.
+    pub fn show_list(self: &Rc<Self>) {
+        self.clear();
+        self.show_list_on_top();
+    }
+
+    /// `Switch server` (`ACCT-1`): the list on top of the screen it was opened from.
+    pub(crate) fn switch_server(self: &Rc<Self>) {
         self.show_list_on_top();
     }
 
@@ -445,6 +477,13 @@ pub fn server_list(nav: &Rc<Nav>) {
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 6);
     rows.add_css_class("focus-room");
     let servers = nav.shared.accounts.borrow().servers.clone();
+    let in_use = nav
+        .shared
+        .accounts
+        .borrow()
+        .in_use()
+        .map(|s| s.id.clone())
+        .unwrap_or_default();
     let mut first = None;
     for server in &servers {
         let who = match &server.session {
@@ -459,7 +498,9 @@ pub fn server_list(nav: &Rc<Nav>) {
             server.id,
             move |_| open_server(&nav, &id)
         ));
-        first.get_or_insert_with(|| button.clone());
+        if first.is_none() || server.id == in_use {
+            first = Some(button.clone());
+        }
         rows.append(&button);
     }
     if !servers.is_empty() {
@@ -487,8 +528,8 @@ pub fn server_list(nav: &Rc<Nav>) {
     nav.push(&page, Vec::new(), Some(options));
     crate::perf::mark("server_list", "");
     let focus = first.unwrap_or(add);
-    glib::idle_add_local_once(move || {
-        focus.grab_focus();
+    glib::timeout_add_local_once(Duration::from_millis(80), move || {
+        focus_visibly(focus.upcast_ref());
     });
 }
 
@@ -621,6 +662,7 @@ pub(crate) fn session_ended(nav: &Rc<Nav>, server: &Server) {
     }
     nav.shared.save();
     crate::homecache::forget(&server.id);
+    nav.clear();
     sign_in_screen(nav, server, &Error::Unauthorized.describe(&server.name));
 }
 
@@ -634,6 +676,7 @@ fn open_server(nav: &Rc<Nav>, id: &str) {
         sign_in_screen(nav, &server, "");
         return;
     }
+    nav.clear();
     crate::browse::home(nav, &server);
 }
 
@@ -782,7 +825,7 @@ fn finish_sign_in(nav: &Rc<Nav>, server: &Server, auth: Auth) {
         .find(&server.id)
         .cloned()
         .unwrap_or_else(|| server.clone());
-    nav.show_list();
+    nav.clear();
     crate::browse::home(nav, &server);
 }
 
@@ -828,6 +871,15 @@ pub(crate) fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
     pw.append(&use_qc);
     panels.add_named(&pw, Some("pw"));
 
+    if nav.pages.borrow().is_empty() && !nav.shared.accounts.borrow().servers.is_empty() {
+        let switch = text_button("Switch server");
+        switch.connect_clicked(glib::clone!(
+            #[strong]
+            nav,
+            move |_| nav.switch_server()
+        ));
+        page.append(&switch);
+    }
     let qc_on = Rc::new(Cell::new(false));
     nav.push(&page, Vec::new(), None);
 
@@ -998,6 +1050,34 @@ pub(crate) fn update_row(nav: &Rc<Nav>) -> gtk::Box {
     row
 }
 
+/// The button on home (`UPD-3`): `Update to <version>` or `Restart for <version>`, and nothing
+/// the rest of the time.
+pub(crate) fn update_button(nav: &Rc<Nav>) -> gtk::Button {
+    let button = text_button("");
+    button.set_visible(false);
+    button.connect_clicked(glib::clone!(
+        #[strong]
+        nav,
+        move |_| update_screen(&nav)
+    ));
+    let (weak, current) = (button.downgrade(), nav.shared.updater.current().to_owned());
+    nav.shared.updater.subscribe(move |state| {
+        let Some(button) = weak.upgrade() else {
+            return false;
+        };
+        match (state, update_row_text(state, &current).1) {
+            (State::Available(_) | State::Ready(_), Some(label)) => {
+                button.set_label(&label);
+                button.set_visible(true);
+            }
+            (State::Downloading(..) | State::Verifying, _) => {}
+            _ => button.set_visible(false),
+        }
+        true
+    });
+    button
+}
+
 /// Progress, cancel with `back`, and `Restart now` or `Later` once the new file is in place.
 fn update_screen(nav: &Rc<Nav>) {
     let page = page_box();
@@ -1145,6 +1225,83 @@ pub(crate) mod tests {
             Some("Update to 0.2.0"),
             "up reaches it from the first server too"
         );
+    }
+
+    fn has_label(w: &gtk::Widget, text: &str) -> bool {
+        let own = w
+            .downcast_ref::<gtk::Label>()
+            .is_some_and(|l| l.label() == text)
+            || w.downcast_ref::<gtk::Button>()
+                .is_some_and(|b| b.label().is_some_and(|l| l == text));
+        let mut child = w.first_child();
+        let mut found = own;
+        while let Some(c) = child {
+            found |= has_label(&c, text);
+            child = c.next_sibling();
+        }
+        found
+    }
+
+    /// `ACCT-19`, `ACCT-20`, `ACCT-22`: start-up never shows the server list; run by
+    /// `ui_tests::gtk` under scripts/manual/unit.sh (it opens a window).
+    pub(crate) fn start_opens_the_server_in_use() {
+        let updater = Updater::new(
+            crate::self_update::Source::local("http://127.0.0.1:1/x".into()).unwrap(),
+            None,
+            std::env::temp_dir().join(format!("jellybean-test-start-{}", std::process::id())),
+            "0.1.0",
+            false,
+        );
+        let shared = Rc::new(Shared {
+            accounts: RefCell::new(crate::accounts::Accounts::default()),
+            client: Client::new("x"),
+            updater,
+        });
+        let win = gtk::ApplicationWindow::new(&gtk::Application::new(
+            None::<&str>,
+            gio::ApplicationFlags::NON_UNIQUE,
+        ));
+        crate::theme::apply(&win);
+        let nav = Nav::new(&win, shared.clone());
+        let ctx = glib::MainContext::default();
+        let spin = |ms: u64| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < Duration::from_millis(ms) {
+                ctx.iteration(false);
+            }
+        };
+        let root = || win.child().unwrap();
+        nav.start();
+        win.present();
+        spin(500);
+        assert!(has_label(&root(), "Add server"), "first run: Add server");
+        assert!(!has_label(&root(), "Servers"), "no server list");
+        assert!(!has_label(&root(), "Switch server"));
+        {
+            let mut a = shared.accounts.borrow_mut();
+            a.add("one", "One", "http://127.0.0.1:1");
+            a.add("two", "Two", "http://127.0.0.1:1");
+            a.use_server("one");
+        }
+        nav.clear();
+        nav.start();
+        spin(500);
+        assert!(has_label(&root(), "Sign in to One"), "the server in use");
+        assert!(has_label(&root(), "Switch server"), "ACCT-22");
+        assert!(!has_label(&root(), "Servers"), "no server list");
+        nav.back();
+        spin(200);
+        assert!(nav.quit_open(), "back on the first screen asks to quit");
+        nav.back();
+        nav.switch_server();
+        spin(500);
+        assert!(
+            has_label(&root(), "Servers"),
+            "Switch server shows the list"
+        );
+        nav.back();
+        spin(300);
+        assert!(has_label(&root(), "Sign in to One"), "back returns");
     }
 
     /// `KEY-6`, `LOOK-23`: run by `ui_tests::gtk` under scripts/manual/unit.sh (it opens a window).

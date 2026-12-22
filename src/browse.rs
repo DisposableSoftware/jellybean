@@ -501,6 +501,7 @@ struct Feedback {
     title: glib::WeakRef<gtk::Label>,
     detail: glib::WeakRef<gtk::Label>,
     retry: glib::WeakRef<gtk::Button>,
+    actions: glib::WeakRef<gtk::Box>,
 }
 
 /// What the skeleton imitates.
@@ -596,11 +597,16 @@ impl Feedback {
             .css_classes(["state-panel"])
             .visible(false)
             .build();
+        let actions = gtk::Box::builder()
+            .spacing(16)
+            .halign(gtk::Align::Center)
+            .build();
         for w in [
             glyph.upcast_ref::<gtk::Widget>(),
             title.upcast_ref(),
             detail.upcast_ref(),
             retry.upcast_ref(),
+            actions.upcast_ref(),
         ] {
             panel.append(w);
         }
@@ -613,8 +619,16 @@ impl Feedback {
             title: title.downgrade(),
             detail: detail.downgrade(),
             retry: retry.downgrade(),
+            actions: actions.downgrade(),
         };
         (root, fb)
+    }
+
+    /// Buttons that sit under `Try again` while the panel shows (`ACCT-21`).
+    fn add_action(&self, button: &gtk::Button) {
+        if let Some(a) = self.actions.upgrade() {
+            a.append(button);
+        }
     }
 
     fn retry_button(&self) -> Option<gtk::Button> {
@@ -1128,10 +1142,16 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         .build();
     let out = gtk::Button::with_label("Sign out");
     let settings_button = gtk::Button::with_label("Settings");
-    let servers = gtk::Button::with_label("Servers");
+    let servers = gtk::Button::with_label("Switch server");
+    let panel_servers = gtk::Button::with_label("Switch server");
+    let panel_settings = gtk::Button::with_label("Settings");
+    fb.add_action(&panel_servers);
+    fb.add_action(&panel_settings);
+    let update = screens::update_button(nav);
     bottom.append(&out);
     bottom.append(&servers);
     bottom.append(&settings_button);
+    bottom.append(&update);
     nav.set_server(server);
     bottom.append(
         &gtk::Label::builder()
@@ -1171,10 +1191,17 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
         Vec::new(),
         Some(options),
     );
-    settings_button.connect_clicked(glib::clone!(
+    for b in [&settings_button, &panel_settings] {
+        b.connect_clicked(glib::clone!(
+            #[strong]
+            nav,
+            move |_| crate::settings::open(&nav)
+        ));
+    }
+    panel_servers.connect_clicked(glib::clone!(
         #[strong]
         nav,
-        move |_| crate::settings::open(&nav)
+        move |_| nav.switch_server()
     ));
     let ctx = Ctx::new(nav, server);
     let hero = Rc::new(Hero {
@@ -1214,7 +1241,7 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
     servers.connect_clicked(glib::clone!(
         #[strong]
         nav,
-        move |_| nav.show_list()
+        move |_| nav.switch_server()
     ));
 
     // The last home screen, from disk, before the server has answered (`PERF-9`).

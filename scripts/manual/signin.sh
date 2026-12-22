@@ -1,6 +1,6 @@
 #! /usr/bin/env nix-shell
 #! nix-shell -i bash -p wtype jq grim
-# Spec: ACCT-1, ACCT-3, ACCT-12, ACCT-7, ACCT-9, ACCT-10, ACCT-11, ACCT-12, ACCT-13, ACCT-15, KEY-12.
+# Spec: ACCT-1, ACCT-3, ACCT-19, ACCT-20, ACCT-22, ACCT-12, ACCT-7, ACCT-9, ACCT-10, ACCT-11, ACCT-12, ACCT-13, ACCT-15, KEY-12.
 # Run from the repo root after `nix build`, through headless.sh:
 #   scripts/manual/headless.sh scripts/manual/signin.sh
 # A fake Jellyfin (fake-jellyfin.py) stands in for the server. Screenshots go to $OUT.
@@ -20,11 +20,11 @@ PORT=$(cat "$FAKE/port")
 
 launch "$T/cfg"
 sleep 1
-shot "$OUT/1-empty-list.png"
+shot "$OUT/1-first-run.png"
 check "one window" 1 "$(win_count)"
 
-# Add server > Enter address (ACCT-5, ACCT-7). Digits, dots and a colon type into the field.
-keys -k Return; sleep 0.5
+# First run: no server saved, so the first screen is Add server (ACCT-19), focus on Enter address.
+# Digits, dots and a colon type into the field (ACCT-5, ACCT-7).
 shot "$OUT/2-add-server.png"
 keys -k Return; sleep 0.5
 keys "127.0.0.1:$PORT"
@@ -34,6 +34,7 @@ check "the server answered (ACCT-7)" yes "$(grep -q 'GET /System/Info/Public' "$
 shot "$OUT/4-quick-connect.png"
 check "Quick Connect started (ACCT-10)" yes "$(grep -q 'POST /QuickConnect/Initiate' "$FAKE/log" && echo yes)"
 check "the server is saved (ACCT-15)" yes "$(grep -q 'name=Fake Jelly' "$ACC" && echo yes)"
+check "the added server is the one in use (ACCT-20)" yes "$(grep -q '^last=' "$ACC" && echo yes)"
 
 # Approve on "another device" (ACCT-10).
 touch "$FAKE/approve"; sleep 5
@@ -64,21 +65,34 @@ check "password sign-in worked (ACCT-11, KEY-12)" yes "$(grep -q 'token=TOK' "$A
 check "no password on disk (ACCT-11)" no "$(grep -qi secret "$ACC" && echo yes || echo no)"
 shot "$OUT/9-signed-in-password.png"
 
-# Reopen: the session is checked first (ACCT-12). Back to the list from the home screen, then accept.
-keys -k Escape; sleep 1
+# Home is the first screen, so back asks to quit (KEY-6, ACCT-2). Stay, then Switch server and
+# pick the server again: the session is checked (ACCT-12).
+sleep 1
+keys -k Escape; sleep 0.6
+shot "$OUT/9b-quit-card.png"
+check "back on home asks, it does not leave (KEY-6)" 1 "$(win_count)"
+keys -k Escape; sleep 0.5
+switch_from_home
+shot "$OUT/10-switch-server.png"
 keys -k Return; sleep 1.5
 check "session checked (ACCT-12)" yes "$(grep -q 'GET /Users/Me' "$FAKE/log" && echo yes)"
-shot "$OUT/10-reopened.png"
+shot "$OUT/10b-reopened.png"
 
-# An ended session (ACCT-12): the server answers 401 to /Users/Me.
-keys -k Escape; sleep 0.6
+# Start-up with an ended session (ACCT-12, ACCT-19): the server answers 401 to /Users/Me. No
+# server list: the sign-in screen is the first screen, with the line and Switch server (ACCT-22).
+cleanup; sleep 1
 touch "$FAKE/expire"
-keys -k Return; sleep 2
+launch "$T/cfg"; sleep 3
 shot "$OUT/11-session-ended.png"
 check "an ended session drops the token (ACCT-12)" no "$(grep -q 'token=' "$ACC" && echo yes || echo no)"
+keys -k Escape; sleep 0.6
+shot "$OUT/11b-quit-card.png"
+check "back on the first screen asks to quit (KEY-6)" 1 "$(win_count)"
+keys -k Escape; sleep 0.5
+switch_from_sign_in
+shot "$OUT/11c-list.png"
 
 # Remove (ACCT-3): options asks, Cancel keeps, Remove drops the server.
-keys -k Escape; sleep 0.6
 keys o; sleep 0.6
 shot "$OUT/12-options.png"
 keys -k Escape; sleep 0.5

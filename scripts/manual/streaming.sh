@@ -52,7 +52,6 @@ play_title() {
 leave() { keys -k Escape; sleep 1.5; keys -k Escape; sleep 1.5; }
 
 launch "$T/cfg"; sleep 2
-keys -k Return                       # the saved server: its home screen
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 
@@ -174,7 +173,7 @@ if want cap; then
   kill "$PID" 2>/dev/null; sleep 1
   printf '[window]\nfullscreen = true\n\n[playback]\nmax_bitrate = 1\n' >"$T/cfg/jellybean/config.ini"
   : >"$FAKE/bodies"
-  launch "$T/cfg"; sleep 2; keys -k Return
+  launch "$T/cfg"; sleep 2
   sleep 3
   n=$(grep -c '^timing first-frame' "$LOG"); play_title
   wait_timing first-frame $((n + 1)) 20; sleep 2

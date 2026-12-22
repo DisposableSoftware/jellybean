@@ -298,15 +298,18 @@ pub fn open(nav: &Rc<Nav>) {
     ));
     list.append(&shortcuts);
 
-    if nav.server().is_some() {
+    let any_server = !nav.shared.accounts.borrow().servers.is_empty();
+    if any_server || nav.server().is_some() {
         heading("Account");
         let switch = action_row("Switch server");
         switch.connect_clicked(glib::clone!(
             #[strong]
             nav,
-            move |_| nav.show_list()
+            move |_| nav.switch_server()
         ));
         list.append(&switch);
+    }
+    if nav.server().is_some() {
         let out = action_row("Sign out");
         out.connect_clicked(glib::clone!(
             #[strong]
@@ -525,7 +528,7 @@ pub fn home_options(nav: &Rc<Nav>) -> OptionsFn {
         let Some(window) = nav.window() else { return };
         let dialog = gtk::AlertDialog::builder()
             .message("Jellybean")
-            .buttons(["Cancel", "Settings", "Keyboard shortcuts"])
+            .buttons(["Cancel", "Settings", "Keyboard shortcuts", "Switch server"])
             .default_button(1)
             .cancel_button(0)
             .modal(true)
@@ -537,6 +540,7 @@ pub fn home_options(nav: &Rc<Nav>) -> OptionsFn {
             move |answer| match answer {
                 Ok(1) => open(&nav),
                 Ok(2) => help::open(&nav),
+                Ok(3) => nav.switch_server(),
                 _ => {}
             },
         );

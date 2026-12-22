@@ -25,7 +25,6 @@ printf '[device]\nid=search-check\n\n[server fake1]\nname=Fake Jelly\naddress=ht
 asked() { grep -c "$1" "$FAKE/log"; }
 
 launch "$T/cfg"; sleep 2
-keys -k Return                      # the saved server: home
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 shot "$OUT/search-0-home.png"
