@@ -6,11 +6,11 @@ The look of Jellybean on a TV: slick to look at, snappy to use. `appearance.md` 
 
 1. The item in focus is the hero of the screen: its backdrop, title and a short line about it.
 2. Rows and grids are the second level: one clear heading per row, one rhythm.
-3. Chrome (hint bar, page heading) is the third level and stays quiet: `subtext0`, no boxes.
+3. Chrome (page heading) is the third level and stays quiet: `subtext0`, no boxes.
 
 ## Spacing scale (logical px at 720p, times the scale of `LOOK-10`)
 
-`4 · 8 · 12 · 16 · 24 · 32 · 48`. Page margin 48 at the sides. Gap between cards 24. Gap between rows 32. Gap between a heading and its row 8. Text blocks in the hero use 12.
+`4 · 8 · 12 · 16 · 24 · 32 · 48`. The page uses the whole window: nothing sits under it, and the margin to the edge of the window is 16 at the sides and 8 at the top and bottom. Every scrolled row and grid adds a focus room of 16 (outline 4, gap 2, scale growth up to 6 on a poster, the rest for the glow), so a card is never closer than 32 to the side of the window, 2.5 % of its width. That is what a TV with a little overscan needs, and more than the Steam Deck's 1280×800 does; the glow fades before the edge. Hero and title text start at the same 32 as the cards. Gap between cards 16. Gap between rows 24. Gap between a heading and its row 8. Text blocks in the hero use 12.
 
 ## Type scale (px at 720p; nothing under 20)
 
@@ -20,7 +20,7 @@ The look of Jellybean on a TV: slick to look at, snappy to use. `appearance.md` 
 | Title | 40 | 800 | the title in the home hero |
 | Heading | 32 | 800 | screen headings (library, search) |
 | Row | 26 | 800 | row headings |
-| Body | 20 | 400 or 700 | everything else: card titles, overview, buttons, chips, hints |
+| Body | 20 | 400 or 700 | everything else: card titles, overview, buttons, chips |
 
 Secondary text is `subtext0`, not smaller.
 

@@ -23,7 +23,6 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `KEY-9`: try a CEC remote on a Steam Machine (`wev` for the key names).
 - `ACCT-5`, `ACCT-6`: list servers from a real discovery reply on a LAN.
 - `ACCT-10`: the status a real Jellyfin gives for an expired Quick Connect code (the rest is verified against a real server by `scripts/manual/real-jellyfin.sh`).
-- `ACCT-18`: the Steam+X keyboard chord in Game Mode on a Deck.
 - `INT-44`: a successful https session.
 - `PKG-1`, `PKG-2`: run the AppImage on a Steam Machine and a Steam Deck (GPU renderer, Game Mode, user namespaces).
 - `PKG-8`, `PKG-13`, `PKG-14`, `KEY-10`: run the installer on a Deck against a real Steam (the shortcut and art show, Steam closes and restarts, the layout is listed and each button reaches its key).

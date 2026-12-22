@@ -1,6 +1,6 @@
 # Servers and sign-in
 
-Jellybean talks to Jellyfin servers. The user keeps a list of servers, signs in to each one, and picks one to use. Everything here works with a gamepad or a TV remote alone (`PROD-7`), except typing, which needs a keyboard (`ACCT-18`).
+Jellybean talks to Jellyfin servers. The user keeps a list of servers, signs in to each one, and picks one to use. Everything here works with a gamepad or a TV remote alone (`PROD-7`), except typing, which needs a keyboard.
 
 API reference: the [Jellyfin OpenAPI](https://api.jellyfin.org/) (checked against 12.4.0). Server 10.8 or newer.
 
@@ -42,7 +42,7 @@ API reference: the [Jellyfin OpenAPI](https://api.jellyfin.org/) (checked agains
 | `ACCT-15` | The device id and the servers (id, name, address, user name, user id, token) are kept in `$XDG_STATE_HOME/jellybean/accounts.ini` (GLib key-file). The folder is created with mode 0700 and the file with 0600, and writes are atomic. A file that cannot be read or parsed is warned about and treated as empty, and is never overwritten before the user adds a server. Tokens are never printed or shown. | done | `accounts::tests::round_trip_and_modes` (0700, 0600, round trip), `accounts::tests::a_bad_file_is_not_overwritten_by_loading_and_holds_no_password`, `scripts/manual/signin.sh` (`stat`) |
 | `ACCT-16` | Requests run asynchronously on the main loop, time out after 15 seconds, and a pending request is cancelled when the user leaves its screen with `back`. The main loop never blocks on the network. | done | `jellyfin::tests::a_silent_server_times_out` (1 s client timeout), `jellyfin::tests::leaving_the_screen_stops_polling` (aborting the page's task stops the requests); every request is an async GIO call on the main loop |
 | `ACCT-17` | A certificate that does not verify is an error (`Can't verify <name>'s certificate`) with no way to override it. Plain `http://` is allowed. | done | `jellyfin::tests::errors_read_well`, `scripts/manual/tls.sh` (a self-signed https server: `Can't verify … certificate`, no request reaches it, no override exists) |
-| `ACCT-18` | When a text field takes focus and `SteamGameId` is set (the app runs as a Steam game), the hint bar adds `Steam+X  Keyboard`, because Game Mode opens its on-screen keyboard with that chord. | partial: the hint shows with `SteamGameId` set (screenshot `3-address` from `signin.sh`), but whether Game Mode opens its keyboard with Steam+X has not been tried on a Deck | `ui_tests::gtk` (`screens::steam_keyboard_hint`), `scripts/manual/signin.sh` |
+| `ACCT-18` | When a text field took focus and `SteamGameId` was set, the hint bar added `Steam+X  Keyboard`. | dropped | the hint bar is gone (`WIN-6`); Game Mode opens its on-screen keyboard with Steam+X without the app saying so |
 
 ## Implementation notes
 
