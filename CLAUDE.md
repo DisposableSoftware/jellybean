@@ -75,7 +75,7 @@ src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of token
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 scripts/manual/library.sh  the library bar, letter jumps, a collection, Continue Watching options, poster fallback, a failing page  BRW-11 to BRW-15 PERF-5 PERF-10
 scripts/manual/unreachable.sh  home from the cache with the server gone  ACCT-12
-src/screens.rs     the screens, the way back through them, the hint bar      ACCT-1 to ACCT-13, ACCT-18
+src/screens.rs     the screens, the way back through them, the hint bar, the quit card      ACCT-1 to ACCT-13, ACCT-18, KEY-6, LOOK-23
 src/settings.rs    the settings screen, live settings, home options             SET-1 to SET-10
 src/help.rs        the keyboard shortcuts screen                              KEY-5, WIN-5
 scripts/manual/settings.sh  menu, changes written to config.ini, help, read-only symlink  SET KEY-5 WIN-5

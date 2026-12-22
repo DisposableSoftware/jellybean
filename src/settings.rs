@@ -212,7 +212,7 @@ fn open_here(nav: &Rc<Nav>) -> bool {
 
 /// The settings screen on top of the others. Not twice, and not over the player (`SET-1`).
 pub fn open(nav: &Rc<Nav>) {
-    if open_here(nav) || crate::player::is_open() {
+    if nav.quit_open() || open_here(nav) || crate::player::is_open() {
         return;
     }
     let blocked = config::writable(&config::dir()).err();

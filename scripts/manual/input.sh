@@ -1,6 +1,6 @@
 #! /usr/bin/env nix-shell
 #! nix-shell -i bash -p wtype jq grim
-# Spec: KEY-6, KEY-11, WIN-6.
+# Spec: KEY-6, KEY-11, WIN-6, LOOK-23.
 # Run from the repo root after `nix build`, with no Jellybean windows open (headless:
 # scripts/manual/headless.sh scripts/manual/input.sh). Screenshots go to $OUT.
 cd "$(dirname "$0")/../.." || exit 1
@@ -17,7 +17,7 @@ shot "$OUT/hint-bar.png"
 
 keys -k Escape
 sleep 0.5
-check "back asks to quit (KEY-6)" 2 "$(win_count)"
+check "back opens the quit card in the window (KEY-6, LOOK-23)" 1 "$(win_count)"
 shot "$OUT/quit-dialog.png"
 keys -k Return
 sleep 0.4

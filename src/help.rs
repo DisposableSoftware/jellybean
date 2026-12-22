@@ -86,7 +86,7 @@ pub fn is_open(nav: &Rc<Nav>) -> bool {
 
 /// The help screen on top of the others. Not twice, and not over the player (`KEY-5`).
 pub fn open(nav: &Rc<Nav>) {
-    if is_open(nav) || crate::player::is_open() {
+    if nav.quit_open() || is_open(nav) || crate::player::is_open() {
         return;
     }
     let list = gtk::Box::builder()

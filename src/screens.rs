@@ -80,11 +80,19 @@ struct Page {
     options: Option<OptionsFn>,
 }
 
+struct QuitCard {
+    scrim: gtk::Widget,
+    previous_focus: Option<glib::WeakRef<gtk::Widget>>,
+}
+
 /// The screens of one window and the way back through them (`KEY-6`).
 pub struct Nav {
     pub shared: Rc<Shared>,
     stack: gtk::Stack,
     bar: gtk::Box,
+    content: gtk::Box,
+    overlay: gtk::Overlay,
+    quit: RefCell<Option<QuitCard>>,
     window: glib::WeakRef<gtk::ApplicationWindow>,
     pages: RefCell<Vec<Page>>,
     next_name: Cell<u32>,
@@ -109,11 +117,16 @@ impl Nav {
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&stack);
         content.append(&bar);
-        window.set_child(Some(&content));
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&content));
+        window.set_child(Some(&overlay));
         let nav = Rc::new(Self {
             shared,
             stack,
             bar,
+            content,
+            overlay,
+            quit: RefCell::new(None),
             window: window.downgrade(),
             pages: RefCell::new(Vec::new()),
             next_name: Cell::new(0),
@@ -244,6 +257,10 @@ impl Nav {
 
     /// `back`: one screen up, or `Quit Jellybean?` on the first one (`KEY-6`).
     pub fn back(self: &Rc<Self>) {
+        if self.quit_open() {
+            self.close_quit();
+            return;
+        }
         if self.pages.borrow().len() > 1 {
             self.pop_one();
             if let Some(page) = self.pages.borrow().last() {
@@ -251,13 +268,111 @@ impl Nav {
             }
             self.refresh_hints();
             self.focus_first();
-        } else if let Some(w) = self.window() {
-            confirm_quit(&w);
+        } else {
+            self.open_quit();
         }
+    }
+
+    /// Whether the quit card (`LOOK-23`) is showing.
+    pub fn quit_open(&self) -> bool {
+        self.quit.borrow().is_some()
+    }
+
+    /// The quit card (`KEY-6`, `LOOK-23`): a card over a scrim inside the window. The screen
+    /// under it stops taking focus, so the D-pad, `accept` and `back` act on the card only.
+    fn open_quit(self: &Rc<Self>) {
+        if self.quit_open() {
+            return;
+        }
+        let previous_focus = self
+            .window()
+            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+            .map(|f| f.downgrade());
+        let stay = gtk::Button::builder()
+            .label("Stay")
+            .css_classes(["primary", "quit-button"])
+            .build();
+        let quit = gtk::Button::builder()
+            .label("Quit")
+            .css_classes(["quit-button"])
+            .build();
+        let buttons = gtk::Box::builder()
+            .spacing(24)
+            .halign(gtk::Align::Center)
+            .homogeneous(true)
+            .build();
+        buttons.append(&stay);
+        buttons.append(&quit);
+        let card = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(16)
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["quit-card"])
+            .build();
+        card.append(
+            &gtk::Label::builder()
+                .label("Quit Jellybean?")
+                .css_classes(["title-2"])
+                .build(),
+        );
+        card.append(
+            &gtk::Label::builder()
+                .label("Anything playing will stop.")
+                .css_classes(["dim-label"])
+                .build(),
+        );
+        card.append(&buttons);
+        let scrim = gtk::Box::builder()
+            .hexpand(true)
+            .vexpand(true)
+            .css_classes(["quit-scrim"])
+            .build();
+        scrim.append(&card);
+        self.overlay.add_overlay(&scrim);
+        self.content.set_sensitive(false);
+        *self.quit.borrow_mut() = Some(QuitCard {
+            scrim: scrim.clone().upcast(),
+            previous_focus,
+        });
+        let nav = Rc::downgrade(self);
+        stay.connect_clicked(move |_| {
+            if let Some(nav) = nav.upgrade() {
+                nav.close_quit();
+            }
+        });
+        let window = self.window.clone();
+        quit.connect_clicked(move |_| {
+            if let Some(app) = window.upgrade().and_then(|w| w.application()) {
+                app.quit();
+            }
+        });
+        self.refresh_hints();
+        focus_visibly(stay.upcast_ref());
+    }
+
+    /// `Stay`: the card goes and the focus returns to where it was.
+    fn close_quit(self: &Rc<Self>) {
+        let Some(card) = self.quit.borrow_mut().take() else {
+            return;
+        };
+        self.overlay.remove_overlay(&card.scrim);
+        self.content.set_sensitive(true);
+        let previous = card.previous_focus.and_then(|w| w.upgrade());
+        match previous {
+            Some(w) if w.is_mapped() => focus_visibly(&w),
+            _ => self.focus_first(),
+        }
+        self.refresh_hints();
     }
 
     /// `options` on the focused item (`KEY-7`).
     pub fn options(self: &Rc<Self>) {
+        if self.quit_open() {
+            return;
+        }
         let (cb, focus) = {
             let pages = self.pages.borrow();
             let cb = pages.last().and_then(|p| p.options.clone());
@@ -307,31 +422,6 @@ impl Nav {
 /// `ACCT-18`.
 pub fn steam_keyboard_hint(focus_in_text_field: bool, steam_game_id_set: bool) -> bool {
     focus_in_text_field && steam_game_id_set
-}
-
-fn confirm_quit(window: &gtk::ApplicationWindow) {
-    let dialog = gtk::AlertDialog::builder()
-        .message("Quit Jellybean?")
-        .buttons(["Stay", "Quit"])
-        .default_button(0)
-        .cancel_button(0)
-        .modal(true)
-        .build();
-    dialog.choose(
-        Some(window),
-        gio::Cancellable::NONE,
-        glib::clone!(
-            #[weak]
-            window,
-            move |answer| {
-                if answer == Ok(1)
-                    && let Some(app) = window.application()
-                {
-                    app.quit();
-                }
-            }
-        ),
-    );
 }
 
 fn page_box() -> gtk::Box {
@@ -1149,6 +1239,71 @@ pub(crate) mod tests {
             Some("Update to 0.2.0"),
             "up reaches it from the first server too"
         );
+    }
+
+    /// `KEY-6`, `LOOK-23`: run by `ui_tests::gtk` under scripts/manual/unit.sh (it opens a window).
+    pub(crate) fn the_quit_card_asks_and_stays() {
+        let updater = Updater::new(
+            crate::self_update::Source::local("http://127.0.0.1:1/x".into()).unwrap(),
+            None,
+            std::env::temp_dir().join(format!("jellybean-test-quit-{}", std::process::id())),
+            "0.1.0",
+            false,
+        );
+        let shared = Rc::new(Shared {
+            accounts: RefCell::new(crate::accounts::Accounts::default()),
+            client: Client::new("x"),
+            updater,
+        });
+        let win = gtk::ApplicationWindow::new(&gtk::Application::new(
+            None::<&str>,
+            gio::ApplicationFlags::NON_UNIQUE,
+        ));
+        crate::theme::apply(&win);
+        let nav = Nav::new(&win, shared);
+        nav.show_list();
+        win.present();
+        let ctx = glib::MainContext::default();
+        let spin = |ms: u64| {
+            let t = std::time::Instant::now();
+            while t.elapsed() < Duration::from_millis(ms) {
+                ctx.iteration(false);
+            }
+        };
+        spin(600);
+        let label = || {
+            gtk::prelude::GtkWindowExt::focus(&win)
+                .and_then(|w| w.downcast::<gtk::Button>().ok())
+                .and_then(|b| b.label())
+                .map(|l| l.to_string())
+        };
+        assert_eq!(label().as_deref(), Some("Add server"));
+        nav.back();
+        spin(200);
+        assert!(nav.quit_open());
+        assert_eq!(label().as_deref(), Some("Stay"), "focus starts on Stay");
+        win.child_focus(gtk::DirectionType::Right);
+        assert_eq!(label().as_deref(), Some("Quit"), "right reaches Quit");
+        win.child_focus(gtk::DirectionType::Left);
+        assert_eq!(label().as_deref(), Some("Stay"));
+        win.child_focus(gtk::DirectionType::Down);
+        win.child_focus(gtk::DirectionType::Up);
+        assert!(
+            matches!(label().as_deref(), Some("Stay" | "Quit")),
+            "the screen under the card takes no focus"
+        );
+        nav.options();
+        assert!(nav.quit_open(), "options does nothing");
+        nav.back();
+        spin(200);
+        assert!(!nav.quit_open(), "back is Stay");
+        assert_eq!(label().as_deref(), Some("Add server"), "focus comes back");
+        nav.back();
+        spin(100);
+        assert_eq!(label().as_deref(), Some("Stay"), "focus is on Stay again");
+        gtk::prelude::GtkWindowExt::focus(&win).unwrap().activate();
+        spin(400);
+        assert!(!nav.quit_open(), "accept on Stay closes the card");
     }
 
     #[test]
