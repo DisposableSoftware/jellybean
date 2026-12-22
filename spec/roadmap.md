@@ -33,6 +33,7 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `UPD-8`: restart through Steam on a Steam Machine (Steam keeps tracking the new copy).
 - `BRW-9`, `STRM-8`, `PLAY-5` on an item with a bitmap subtitle: `scripts/manual/real-jellyfin.sh` has no PGS file and does not drive mark watched; the HEVC title, the unicode title and a title with no image are in its library but not yet played or checked by it.
 - `PLAY-3`: hardware decoding (`hwdec-current`), sound and the 5 s first-frame time on a Steam Machine and a Deck; the same from the AppImage (`PKG-16`).
+- `PLAY-14` to `PLAY-17`: search and download against a real server with the OpenSubtitles plugin installed and a library with `Save subtitles with media` on and off: the provider names and ratings in the list, the file next to the video, how long the refresh takes, and whether Jellyfin renumbers the streams (the new track is picked by language, `PLAY-16`).
 - `PLAY-10`: a file that fails midway keeps its position and offers `Try again`.
 - `PLAY-13`, `PLAY-9`: on a Steam Machine in Game Mode, play a title past the dim and suspend timers (set them to 1 minute) with and without a helper that owns `org.freedesktop.ScreenSaver` (DeckyInhibitScreenSaver). Check with `busctl --user list | grep ScreenSaver` and `dbus-monitor` that `Inhibit` arrives, and whether Steam then holds off dimming. If stock SteamOS stays dim, the fix is on the SteamOS side, not in the app.
 
