@@ -19,6 +19,7 @@ fn gtk() {
     if windows {
         crate::window::tests::focus_moves_with_the_navigation_actions();
         crate::screens::tests::up_reaches_the_update_row();
+        crate::screens::tests::the_quit_card_asks_and_stays();
     } else {
         eprintln!("skipping the window tests: run scripts/manual/unit.sh");
     }

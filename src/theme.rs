@@ -111,6 +111,9 @@ window.jellybean label.state-glyph {{
 window.jellybean label.state-glyph.error {{ color: @red; }}
 window.jellybean label.state-title {{ font-size: {t2}px; font-weight: 800; }}
 window.jellybean label.state-detail {{ color: @subtext0; }}
+window.jellybean .quit-scrim {{ background: alpha(@base, 0.8); }}
+window.jellybean .quit-card {{ background: @mantle; border-radius: {pbig}px; padding: {pbig}px {pbig2}px; }}
+window.jellybean .quit-card button.quit-button {{ min-width: {qw}px; margin-top: {cp}px; }}
 
 window.jellybean entry {{
   min-height: {bh}px; padding: 0 {bp}px; border-radius: {br}px; font-size: {body}px;
@@ -167,6 +170,7 @@ window.jellybean .player-picker button {{ min-width: {pw2}px; }}
         pad = p(48.0),
         pad2 = p(96.0),
         pw2 = p(520.0),
+        qw = p(240.0),
     );
     out.push_str(&crate::settings::css(s));
     out
@@ -248,6 +252,19 @@ mod tests {
             );
         }
         assert!(!css(1.0).contains("animation"), "no keyframes (LOOK-19)");
+    }
+
+    #[test]
+    fn the_quit_card_is_styled_and_scoped() {
+        let css = css(1.0);
+        for sel in [".quit-scrim", ".quit-card", "button.quit-button"] {
+            assert!(
+                css.contains(&format!("window.jellybean {sel}"))
+                    || css.contains(&format!("window.jellybean .quit-card {sel}")),
+                "{sel}"
+            );
+        }
+        assert!(css.contains("min-width: 240px"));
     }
 
     /// `LOOK-5`: the only shadow is the mauve focus glow.
