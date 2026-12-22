@@ -1174,3 +1174,87 @@ fn playback_that_starts_during_a_download_cancels_it_and_it_begins_again_after()
     })
     .unwrap();
 }
+
+/// Real network: the libsoup path against GitHub's CDN, cancelled after a few hundred KB.
+/// Run with `cargo test real_download -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_download_starts() {
+    crate::test_support::warm_up();
+    let ctx = glib::MainContext::new();
+    ctx.with_thread_default(|| {
+        let f = Rc::new(Fetcher::new(Source::real()));
+        let rel = ctx
+            .block_on(f.newer_release("0.0.1"))
+            .expect("release check")
+            .expect("a release");
+        let dir = temp("real");
+        let dest = dir.join("x.new");
+        let seen = Rc::new(std::cell::Cell::new(0u64));
+        let (s2, f2, img) = (seen.clone(), f.clone(), rel.image.clone());
+        let d2 = dest.clone();
+        let end = Rc::new(std::cell::RefCell::new(None));
+        let e2 = end.clone();
+        let h = ctx.spawn_local(async move {
+            let r = f2.download(&img, &d2, |d, _| s2.set(d)).await;
+            *e2.borrow_mut() = Some(r);
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(60);
+        while seen.get() < 300_000 && end.borrow().is_none() && std::time::Instant::now() < until {
+            ctx.iteration(false);
+        }
+        let got = seen.get();
+        if let Some(r) = end.borrow().as_ref() {
+            panic!("download ended early: {r:?}");
+        }
+        h.abort();
+        assert!(got >= 300_000, "got {got}");
+        eprintln!("real download delivered {got} bytes");
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_redirect_reaches_the_next_host_byte_for_byte_and_an_error_names_only_the_host() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", l.local_addr().unwrap());
+    // A signed blob URL: encoded `:` `;` `=` and a `+` in the signature that must stay `%2B`.
+    let q = "se=2026-12-22T22%3A43%3A45Z&rscd=attachment%3B+filename%3Dj&sig=3sJc%2BTq%3D";
+    let redirect = |to: String| Route {
+        status: 302,
+        headers: vec![("Location".into(), to)],
+        body: vec![],
+        slow: false,
+    };
+    let refuse = Route {
+        status: 403,
+        headers: vec![],
+        body: vec![],
+        slow: false,
+    };
+    let fake = serve_on(
+        l,
+        vec![
+            ("/a".into(), redirect(format!("{origin}/blob/x?{q}"))),
+            ("/blob".into(), ok("hi")),
+            ("/b".into(), redirect(format!("{origin}/denied/x?{q}"))),
+            ("/denied".into(), refuse),
+        ],
+    );
+    let o = fake.origin.clone();
+    let (good, bad) = run(async {
+        let f = Fetcher::new(Source::local(format!("{o}/a")).unwrap());
+        let good = f.open(&format!("{o}/a")).await.map(|_| ());
+        let bad = f.open(&format!("{o}/b")).await.map(|_| ());
+        (good, bad)
+    });
+    assert!(good.is_ok());
+    let log = fake.log.lock().unwrap().clone();
+    assert!(
+        log.contains(&format!("/blob/x?{q}")),
+        "the query arrived changed: {log:?}"
+    );
+    let e = bad.unwrap_err();
+    assert!(e.contains("403") && e.contains("127.0.0.1"), "{e}");
+    assert!(!e.contains("sig=") && !e.contains("se="), "{e}");
+}

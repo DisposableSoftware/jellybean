@@ -233,6 +233,13 @@ fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
 
 // ---- fetching (UPD-4) --------------------------------------------------------------
 
+/// The host a message went to, for errors: never the path or the signed query.
+fn host_of(msg: &soup::Message) -> String {
+    msg.uri()
+        .and_then(|u| u.host())
+        .map_or_else(|| "an unknown host".into(), |h| h.to_string())
+}
+
 pub struct Fetcher {
     session: soup::Session,
     src: Source,
@@ -263,7 +270,7 @@ impl Fetcher {
                 .session
                 .send_future(&msg, glib::Priority::DEFAULT)
                 .await
-                .map_err(|e| e.message().to_string())?;
+                .map_err(|e| format!("{} (from {})", e.message(), host_of(&msg)))?;
             match msg.status_code() {
                 200 => return Ok((msg, stream)),
                 301 | 302 | 303 | 307 | 308 => {
@@ -272,14 +279,20 @@ impl Fetcher {
                         .and_then(|h| h.one("Location"))
                         .ok_or("a redirect without a location")?;
                     let base = msg.uri().ok_or("no URI")?;
-                    let next = glib::Uri::parse_relative(&base, &location, glib::UriFlags::NONE)
+                    // ENCODED keeps the signed query as GitHub sent it: decoding and re-encoding turns `%2B` into `+`.
+                    let next = glib::Uri::parse_relative(&base, &location, glib::UriFlags::ENCODED)
                         .map_err(|e| e.message().to_string())?;
                     if !self.src.hop_ok(&next) {
                         return Err("refused a redirect away from GitHub".into());
                     }
                     url = next.to_str().to_string();
                 }
-                code => return Err(format!("the server answered {code}")),
+                code => {
+                    return Err(format!(
+                        "the server answered {code} (from {})",
+                        host_of(&msg)
+                    ));
+                }
             }
         }
         Err("too many redirects".into())
