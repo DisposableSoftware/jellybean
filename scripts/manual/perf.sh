@@ -35,14 +35,13 @@ posters() { grep -cE 'GET /Items/t[0-9]+/Images/Primary' "$FAKE/log" 2>/dev/null
 
 T0=$(date +%s%3N)
 launch "$T/cfg"
-wait_ev first_frame; wait_ev server_list
+wait_ev first_frame; wait_ev start; wait_ev home_open
 say cold_start_to_first_frame_ms $(($(ev first_frame) - T0))
-say cold_start_to_server_list_ms $(($(ev server_list) - T0))
-
-keys -k Return
+say cold_start_to_home_open_ms $(($(ev home_open) - T0))
 wait_ev home_content
+say cold_start_to_home_content_ms $(($(ev home_content) - T0))
+check "start-up opened home with no server list (ACCT-19)" 0 "$(grep -c ' server_list' "$LOGF")"
 say home_time_to_content_ms $(($(ev home_content) - $(ev home_open)))
-say home_click_to_content_ms $(($(ev home_content) - $(ev server_list)))
 sleep 3
 [ -n "${OUT:-}" ] && shot "$OUT/perf-home.png"
 
@@ -83,7 +82,7 @@ say library_second_visit_posters_requested $(($(posters) - P1))
 say grid_widgets_for_5000_items "$(awk '$2=="grid_children"{print $3; exit}' "$LOGF")"
 
 keys -k Escape; sleep 1
-keys -k Escape; sleep 1
+switch_from_home        # the list, focus on the server in use
 keys -k Return
 wait_ev home_content 2
 say home_second_visit_cached_ms $(($(ev home_cached) - $(ev home_open 2)))

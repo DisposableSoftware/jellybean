@@ -23,8 +23,7 @@ scripts/manual/fake-jellyfin.py "$FAKE" "$T/cert.pem" "$T/key.pem" & FPID=$!
 for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
 PORT=$(cat "$FAKE/port")
 
-try() { # try SHOT: Add server > Enter address > https://127.0.0.1:PORT
-  keys -k Return; sleep 0.5
+try() { # try SHOT: the first screen is Add server (ACCT-19): Enter address > https://127.0.0.1:PORT
   keys -k Return; sleep 0.5
   keys "https://127.0.0.1:$PORT"; keys -k Return; sleep 2.5
   shot "$1"

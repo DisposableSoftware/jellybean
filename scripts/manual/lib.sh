@@ -110,3 +110,10 @@ wait_for() {
   for _ in $(seq 25); do got=$(eval "$2"); [ "$got" = "$3" ] && break; sleep 0.2; done
   check "$1" "$3" "$got"
 }
+
+# The server list is not a start screen (ACCT-19); these reach it with Switch server (ACCT-1).
+# From home: down to the bottom row (Sign out), right to Switch server.
+switch_from_home() { for _ in 1 2 3 4 5 6 7 8; do keys -k Down; done; keys -k Right; keys -k Return; sleep 1; }
+# From a sign-in screen that is the first screen (ACCT-22), with the password form showing:
+# username, password, Sign in, Use Quick Connect, Switch server.
+switch_from_sign_in() { for _ in 1 2 3 4; do keys -k Down; done; keys -k Return; sleep 1; }

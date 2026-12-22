@@ -25,6 +25,8 @@ pub struct Server {
 #[derive(Clone, Debug, Default)]
 pub struct Accounts {
     pub device_id: String,
+    /// The id of the server in use (`ACCT-20`); empty when none was chosen yet.
+    pub last: String,
     pub servers: Vec<Server>,
 }
 
@@ -37,6 +39,10 @@ impl Accounts {
         let mut accounts = Self {
             device_id: kf
                 .string("device", "id")
+                .map(|s| s.to_string())
+                .unwrap_or_default(),
+            last: kf
+                .string("device", "last")
                 .map(|s| s.to_string())
                 .unwrap_or_default(),
             servers: Vec::new(),
@@ -68,6 +74,9 @@ impl Accounts {
     pub fn serialize(&self) -> String {
         let kf = glib::KeyFile::new();
         kf.set_string("device", "id", &self.device_id);
+        if !self.last.is_empty() {
+            kf.set_string("device", "last", &self.last);
+        }
         for s in &self.servers {
             let group = format!("server {}", s.id);
             kf.set_string(&group, "name", &s.name);
@@ -82,8 +91,9 @@ impl Accounts {
     }
 
     /// Adds a server, or updates the name and address of the saved one with the same id
-    /// (`ACCT-8`). Returns its index.
+    /// (`ACCT-8`). The server becomes the one in use (`ACCT-20`). Returns its index.
     pub fn add(&mut self, id: &str, name: &str, address: &str) -> usize {
+        self.last = id.to_owned();
         if let Some(i) = self.servers.iter().position(|s| s.id == id) {
             self.servers[i].name = name.to_owned();
             self.servers[i].address = address.to_owned();
@@ -108,6 +118,23 @@ impl Accounts {
 
     pub fn remove(&mut self, id: &str) {
         self.servers.retain(|s| s.id != id);
+        if self.last == id {
+            self.last.clear();
+        }
+    }
+
+    /// The server start-up opens (`ACCT-19`, `ACCT-20`): the last one used, else the first.
+    pub fn in_use(&self) -> Option<&Server> {
+        self.find(&self.last).or_else(|| self.servers.first())
+    }
+
+    /// Makes `id` the server in use; true when that changed the file (`ACCT-20`).
+    pub fn use_server(&mut self, id: &str) -> bool {
+        if self.last == id || self.find(id).is_none() {
+            return false;
+        }
+        self.last = id.to_owned();
+        true
     }
 }
 
@@ -238,6 +265,36 @@ mod tests {
                 .contains("password")
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_server_in_use_is_remembered_and_old_files_still_load() {
+        crate::test_support::warm_up();
+        let old = "[device]\nid=d\n\n[server a]\nname=A\naddress=http://a\n\n[server b]\nname=B\naddress=http://b\n";
+        let mut a = Accounts::parse(old).unwrap();
+        assert_eq!(a.last, "");
+        assert_eq!(a.in_use().unwrap().id, "a", "no `last`: the first server");
+        assert!(
+            !a.serialize().contains("last"),
+            "nothing written until it is chosen"
+        );
+        assert!(a.use_server("b"));
+        assert!(!a.use_server("b"), "no change, no write");
+        assert!(!a.use_server("nope"), "an unknown id is ignored");
+        let b = Accounts::parse(&a.serialize()).unwrap();
+        assert_eq!(b.in_use().unwrap().id, "b");
+        let mut gone = Accounts::parse(&a.serialize().replace("last=b", "last=zzz")).unwrap();
+        assert_eq!(
+            gone.in_use().unwrap().id,
+            "a",
+            "a `last` naming nothing is ignored"
+        );
+        gone.add("c", "C", "http://c");
+        assert_eq!(gone.in_use().unwrap().id, "c", "an added server is in use");
+        gone.remove("c");
+        assert_eq!(gone.last, "");
+        assert_eq!(gone.in_use().unwrap().id, "a");
+        assert!(Accounts::default().in_use().is_none());
     }
 
     #[test]

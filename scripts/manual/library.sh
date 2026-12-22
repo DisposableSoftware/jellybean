@@ -30,7 +30,7 @@ nreq() { grep -cE 'GET /Items\?userId=U1&parentId=lib0' "$LOGF"; }
 open_movies() { keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Return; sleep 2; }
 
 launch "$T/cfg"; sleep 2
-keys -k Return; sleep 3
+sleep 3
 shot "$OUT/library-0-home.png"
 
 # options on a Continue Watching card (BRW-14)

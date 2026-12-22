@@ -4,7 +4,7 @@
 
 | ID | Requirement | Status | Verified by |
 |----|-------------|--------|-------------|
-| `WIN-1` | Starting the app opens a window titled "Jellybean" that shows the server in use (`ACCT-19`): home, a sign-in or `Add server`, at the size from `[window] width` and `height` (`CONF-4`). | planned | `scripts/manual/smoke.sh` (title, size, app ID, a second window), `scripts/manual/signin.sh` (screenshot `1-first-run`: `Add server`) |
+| `WIN-1` | Starting the app opens a window titled "Jellybean" that shows the server in use (`ACCT-19`): home, a sign-in or `Add server`, at the size from `[window] width` and `height` (`CONF-4`). | done | `scripts/manual/smoke.sh` (title, size, app ID, a second window), `scripts/manual/signin.sh` (screenshot `1-first-run`: `Add server`), `scripts/manual/browse.sh` (a saved server starts on home) |
 | `WIN-2` | The app is single-instance: starting it again while it runs opens another window in the running process. `new-window` does the same from a window. | done | `scripts/manual/smoke.sh` (`<Ctrl>n` opens a second window in the same pid) |
 | `WIN-3` | Every window has the Wayland app ID `io.github.DisposableSoftware.Jellybean`, so compositor window rules match it. | done | `scripts/manual/smoke.sh` (headless: `swaymsg` reports the app ID) |
 | `WIN-4` | `close-window` closes the focused window; closing the last window quits the app. `quit` closes every window. | done | `scripts/manual/smoke.sh` |

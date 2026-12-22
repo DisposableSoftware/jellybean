@@ -34,7 +34,6 @@ asked() { grep -c "$1" "$FAKE/log"; }
 bodies() { grep -c "$1" "$FAKE/bodies" 2>/dev/null; }
 
 launch "$T/cfg"; sleep 2
-keys -k Return                      # the saved server: home
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 keys -k Down; sleep 0.4; keys -k Right; sleep 0.2; keys -k Right; sleep 0.2; keys -k Return; sleep 3   # Libraries row (Search, Movies), Shows, its grid

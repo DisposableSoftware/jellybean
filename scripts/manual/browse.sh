@@ -27,9 +27,8 @@ printf '[device]\nid=browse-check\n\n[server fake1]\nname=Fake Jelly\naddress=ht
 
 launch "$T/cfg"; sleep 2
 check "a fullscreen window takes the whole output (WIN-7)" "$res" "$(active '"\(.size[0]) \(.size[1])"')"
-shot "$OUT/browse-0-servers.png"
+shot "$OUT/browse-0-start.png"
 
-keys -k Return                     # the saved server: its home screen
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 shot "$OUT/browse-1-home.png"
