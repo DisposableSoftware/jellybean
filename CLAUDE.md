@@ -63,9 +63,10 @@ src/theme.rs       the TV look: scaled CSS, dark scheme, window class           
 src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs, library bar and letter jumps, Continue Watching options   BRW-1 to BRW-15, LOOK-13 to LOOK-18, PERF-4 to PERF-14
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
 src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
+src/screensaver.rs  the org.freedesktop.ScreenSaver Inhibit/UnInhibit hold (Game Mode)  PLAY-13
 src/jellyfin/playback.rs  PlaybackInfo, the device profile, streams, play reports          PLAY-2 PLAY-7
 src/tracks.rs      audio and subtitle names, Jellyfin index to mpv id, first choice       PLAY-6
-scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys  PLAY
+scripts/manual/player.sh  plays a generated clip from the fake server, drives the keys; fake-screensaver.py is the fake org.freedesktop.ScreenSaver  PLAY PLAY-13
 scripts/manual/series.sh  a series, its seasons and episodes, next and previous, mark watched  BRW-8 BRW-9 PLAY-8
 scripts/manual/layout.sh  home with focus moved along and back, a long overview (LONG=1)  LOOK-21 LOOK-22
 scripts/manual/servers.sh  twelve servers: the list scrolls with the focus and comes back  LOOK-21

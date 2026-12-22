@@ -395,6 +395,7 @@ pub struct Player {
     ended: Cell<bool>,
     closed: Cell<bool>,
     inhibit: Cell<u32>,
+    screensaver: crate::screensaver::ScreenSaver,
     last_report: Cell<Instant>,
     timing: Timing,
     busy: gtk::Box,
@@ -607,6 +608,7 @@ pub fn play(
         ended: Cell::new(false),
         closed: Cell::new(false),
         inhibit: Cell::new(0),
+        screensaver: crate::screensaver::ScreenSaver::new(),
         last_report: Cell::new(Instant::now()),
         timing: Timing::new(),
         busy,
@@ -1328,6 +1330,7 @@ impl Player {
     /// Asks the session not to idle while the video runs (`PLAY-9`).
     fn update_inhibit(&self) {
         let want = should_inhibit(self.started.get(), self.paused.get(), self.closed.get());
+        self.screensaver.set(want);
         let Some(app) = self.nav.window().and_then(|w| w.application()) else {
             return;
         };

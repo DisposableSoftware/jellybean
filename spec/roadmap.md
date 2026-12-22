@@ -34,6 +34,7 @@ Built requirements that are not fully verified. Clear these before starting new 
 - `BRW-9`, `STRM-8`, `PLAY-5` on an item with a bitmap subtitle: `scripts/manual/real-jellyfin.sh` has no PGS file and does not drive mark watched; the HEVC title, the unicode title and a title with no image are in its library but not yet played or checked by it.
 - `PLAY-3`: hardware decoding (`hwdec-current`), sound and the 5 s first-frame time on a Steam Machine and a Deck; the same from the AppImage (`PKG-16`).
 - `PLAY-10`: a file that fails midway keeps its position and offers `Try again`.
+- `PLAY-13`, `PLAY-9`: on a Steam Machine in Game Mode, play a title past the dim and suspend timers (set them to 1 minute) with and without a helper that owns `org.freedesktop.ScreenSaver` (DeckyInhibitScreenSaver). Check with `busctl --user list | grep ScreenSaver` and `dbus-monitor` that `Inhibit` arrives, and whether Steam then holds off dimming. If stock SteamOS stays dim, the fix is on the SteamOS side, not in the app.
 
 
 ## 1.0 definition

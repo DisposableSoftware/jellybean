@@ -1,7 +1,7 @@
 #! /usr/bin/env nix-shell
 #! nix-shell -i bash -p wtype jq grim python3 ffmpeg imagemagick
 # shellcheck shell=bash
-# Spec: PLAY-1 to PLAY-7, PLAY-9 to PLAY-11, BRW-7.
+# Spec: PLAY-1 to PLAY-7, PLAY-9 to PLAY-11, PLAY-13, BRW-7.
 # Signs in to the fake Jellyfin, plays a generated test video from the first Continue
 # Watching card and drives the playback keys. Run through headless.sh:
 #   HEADLESS_RES=1280x800 HEADLESS_SCALE=1 OUT=/tmp/shots scripts/manual/headless.sh scripts/manual/player.sh
@@ -11,7 +11,7 @@ cd "$(dirname "$0")/../.." || exit 1
 require_no_instance
 
 T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE" "$T/cfg/jellybean"
-trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
+trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; [ -n "${SPID:-}" ] && kill "$SPID" 2>/dev/null; rm -rf "$T"' EXIT
 OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
 export XDG_STATE_HOME=$T/state
 export JELLYBEAN_MPV_AO=null        # no sound server in the headless session
@@ -33,6 +33,10 @@ scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
 for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
 PORT=$(cat "$FAKE/port")
 touch "$FAKE/no-qc"
+if [ -n "${HEADLESS:-}" ]; then
+  scripts/manual/fake-screensaver.py "$FAKE/screensaver.log" & SPID=$!
+  for _ in $(seq 100); do [ -e "$FAKE/screensaver-ready" ] && break; sleep 0.2; done
+fi
 
 mkdir -p "$XDG_STATE_HOME/jellybean"
 printf '[device]\nid=player-check\n\n[server fake1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' "$PORT" >"$XDG_STATE_HOME/jellybean/accounts.ini"
@@ -91,10 +95,14 @@ shot "$OUT/player-7-back-again.png"
 
 # tracks (PLAY-6), idle inhibit (PLAY-9), hints (PLAY-11)
 inhibited() { swaymsg -t get_tree | jq -r '[recurse(.nodes[]?, .floating_nodes[]?) | select(.app_id=="'"$APP"'")] | .[0].inhibit_idle'; }
+open_holds() { echo $(( $(grep -c "^Inhibit Jellybean" "$FAKE/screensaver.log") - $(grep -c "^UnInhibit" "$FAKE/screensaver.log") )); }
 keys -k Return                     # Resume
 for _ in $(seq 50); do [ "$(grep -c 'POST /Items/t0/PlaybackInfo' "$FAKE/log")" -ge 3 ] && break; sleep 0.2; done
 sleep 3
-if [ -n "${HEADLESS:-}" ]; then wait_for "the session is asked not to idle while the video runs (PLAY-9)" inhibited true; fi
+if [ -n "${HEADLESS:-}" ]; then
+  wait_for "the session is asked not to idle while the video runs (PLAY-9)" inhibited true
+  check "one Inhibit is open on org.freedesktop.ScreenSaver while the video runs (PLAY-13)" 1 "$(open_holds)"
+fi
 keys o; sleep 0.8
 shot "$OUT/player-8-picker.png"
 keys -k Down; keys -k Return; sleep 1                # the second audio track
@@ -116,7 +124,12 @@ shot "$OUT/player-12-list-closed.png"
 check "back from the list stays on the player (PLAY-6)" 1 "$(win_count)"
 keys -k space; sleep 0.8
 shot "$OUT/player-13-hints.png"
-if [ -n "${HEADLESS:-}" ]; then wait_for "a paused video lets the session idle (PLAY-9)" inhibited false; fi
+if [ -n "${HEADLESS:-}" ]; then
+  wait_for "a paused video lets the session idle (PLAY-9)" inhibited false
+  sleep 0.5
+  check "pausing calls UnInhibit and none is left open (PLAY-13)" 0 "$(open_holds)"
+  check "UnInhibit carries the cookie Inhibit returned (PLAY-13)" "$(sed -n 's/.*-> //p' "$FAKE/screensaver.log" | tail -1)" "$(sed -n 's/^UnInhibit //p' "$FAKE/screensaver.log" | tail -1)"
+fi
 keys -k Escape; sleep 2.5
 
 # an error, and trying again (PLAY-10)
