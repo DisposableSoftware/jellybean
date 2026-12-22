@@ -12,7 +12,6 @@ T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE"
 trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
 OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
 export XDG_STATE_HOME=$T/state
-export SteamGameId=1 # ACCT-18: the hint bar adds the Steam keyboard hint on a text field
 ACC=$XDG_STATE_HOME/jellybean/accounts.ini
 
 scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!

@@ -199,8 +199,8 @@ window.jellybean scrolledwindow.tv-focus {{ outline: 0px solid transparent; box-
 "#,
         w = p(760.0),
         t = p(20.0),
-        g = p(24.0),
-        room = p(24.0),
+        g = p(16.0),
+        room = p(16.0),
         bp = p(28.0),
         cp = p(8.0),
     )
@@ -227,7 +227,6 @@ pub fn open(nav: &Rc<Nav>) {
     let list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(8)
-        .halign(gtk::Align::Center)
         .css_classes(["focus-room", "settings-list"])
         .build();
 
@@ -364,12 +363,7 @@ pub fn open(nav: &Rc<Nav>) {
     );
     page.append(&status);
     page.append(&scroller);
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Change", "left"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
     let focus = screens::first_focusable(page.upcast_ref());
     glib::idle_add_local_once(move || {
         if let Some(first) = focus {

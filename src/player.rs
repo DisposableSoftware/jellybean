@@ -513,7 +513,7 @@ pub fn play(
     let hints = gtk::Box::builder()
         .spacing(24)
         .halign(gtk::Align::Center)
-        .css_classes(["hint-bar"])
+        .css_classes(["player-hints"])
         .build();
     for text in hint_texts(&keys::label) {
         hints.append(
@@ -577,7 +577,7 @@ pub fn play(
         }
         Err(e) => {
             layers.add_overlay(&error_box(nav, &display_title(item), &e, None));
-            nav.push(&layers, Vec::new(), Vec::new(), None);
+            nav.push(&layers, Vec::new(), None);
             return;
         }
     };
@@ -693,7 +693,7 @@ pub fn play(
 
     CURRENT.with(|c| *c.borrow_mut() = Some(player.clone()));
     nav.shared.updater.set_playing(true);
-    nav.push(&layers, Vec::new(), Vec::new(), None);
+    nav.push(&layers, Vec::new(), None);
     player.update_wait();
     nav.spawn_on_top(glib::clone!(
         #[strong]

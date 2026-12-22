@@ -14,7 +14,6 @@ T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE" "$T/cfg/jellybean"
 trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
 OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
 export XDG_STATE_HOME=$T/state
-export SteamGameId=1        # BRW-10: the hint bar adds the Steam keyboard hint on a text field
 printf '[window]\nfullscreen = true\n' >"$T/cfg/jellybean/config.ini"
 
 scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!

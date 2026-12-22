@@ -1,7 +1,7 @@
 use crate::accounts::{self, Accounts, Server, Session};
 use crate::jellyfin::{Auth, Client, Error};
 use crate::self_update::{self, State, Updater};
-use crate::{config, discovery, keys};
+use crate::{config, discovery};
 use gtk::{gio, glib, prelude::*};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -70,12 +70,10 @@ impl Shared {
     }
 }
 
-pub(crate) type Hints = Vec<(&'static str, &'static str)>;
 pub(crate) type OptionsFn = Rc<dyn Fn(&gtk::Widget)>;
 
 struct Page {
     widget: gtk::Widget,
-    hints: Hints,
     tasks: Vec<glib::JoinHandle<()>>,
     options: Option<OptionsFn>,
 }
@@ -89,7 +87,6 @@ struct QuitCard {
 pub struct Nav {
     pub shared: Rc<Shared>,
     stack: gtk::Stack,
-    bar: gtk::Box,
     content: gtk::Box,
     overlay: gtk::Overlay,
     quit: RefCell<Option<QuitCard>>,
@@ -107,23 +104,14 @@ impl Nav {
             .transition_type(gtk::StackTransitionType::Crossfade)
             .transition_duration(120)
             .build();
-        let bar = gtk::Box::builder()
-            .spacing(24)
-            .halign(gtk::Align::Center)
-            .margin_top(12)
-            .margin_bottom(12)
-            .css_classes(["hint-bar"])
-            .build();
         let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
         content.append(&stack);
-        content.append(&bar);
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&content));
         window.set_child(Some(&overlay));
         let nav = Rc::new(Self {
             shared,
             stack,
-            bar,
             content,
             overlay,
             quit: RefCell::new(None),
@@ -132,13 +120,9 @@ impl Nav {
             next_name: Cell::new(0),
             server: RefCell::new(None),
         });
-        let weak = Rc::downgrade(&nav);
         let marked: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None);
         window.connect_focus_widget_notify(move |w| {
             mark_focus(w, &marked);
-            if let Some(nav) = weak.upgrade() {
-                nav.refresh_hints();
-            }
         });
         nav
     }
@@ -164,49 +148,10 @@ impl Nav {
         self.window.upgrade()
     }
 
-    fn focus_in_text_field(&self) -> bool {
-        self.window()
-            .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
-            .is_some_and(|f| f.is::<gtk::Editable>())
-    }
-
-    fn refresh_hints(&self) {
-        while let Some(child) = self.bar.first_child() {
-            self.bar.remove(&child);
-        }
-        let pages = self.pages.borrow();
-        let Some(page) = pages.last() else { return };
-        self.bar.set_visible(!page.hints.is_empty());
-        for (text, binding) in &page.hints {
-            let text = match keys::label(binding) {
-                Some(key) => format!("{key}  {text}"),
-                None => (*text).to_owned(),
-            };
-            self.bar.append(
-                &gtk::Label::builder()
-                    .label(text)
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-        }
-        if steam_keyboard_hint(
-            self.focus_in_text_field(),
-            std::env::var_os("SteamGameId").is_some(),
-        ) {
-            self.bar.append(
-                &gtk::Label::builder()
-                    .label("Steam+X  Keyboard")
-                    .css_classes(["dim-label"])
-                    .build(),
-            );
-        }
-    }
-
     /// Shows a screen on top of the others. `tasks` are aborted when it is left.
     pub(crate) fn push(
         self: &Rc<Self>,
         widget: &impl IsA<gtk::Widget>,
-        hints: Hints,
         tasks: Vec<glib::JoinHandle<()>>,
         options: Option<OptionsFn>,
     ) {
@@ -217,11 +162,9 @@ impl Nav {
         self.stack.set_visible_child_name(&name);
         self.pages.borrow_mut().push(Page {
             widget: widget.clone().upcast(),
-            hints,
             tasks,
             options,
         });
-        self.refresh_hints();
     }
 
     /// Attaches a background task to the screen on top, to be stopped when it is left.
@@ -266,7 +209,6 @@ impl Nav {
             if let Some(page) = self.pages.borrow().last() {
                 self.stack.set_visible_child(&page.widget);
             }
-            self.refresh_hints();
             self.focus_first();
         } else {
             self.open_quit();
@@ -349,7 +291,6 @@ impl Nav {
                 app.quit();
             }
         });
-        self.refresh_hints();
         focus_visibly(stay.upcast_ref());
     }
 
@@ -365,7 +306,6 @@ impl Nav {
             Some(w) if w.is_mapped() => focus_visibly(&w),
             _ => self.focus_first(),
         }
-        self.refresh_hints();
     }
 
     /// `options` on the focused item (`KEY-7`).
@@ -417,11 +357,6 @@ impl Nav {
     fn show_list_on_top(self: &Rc<Self>) {
         server_list(self);
     }
-}
-
-/// `ACCT-18`.
-pub fn steam_keyboard_hint(focus_in_text_field: bool, steam_game_id_set: bool) -> bool {
-    focus_in_text_field && steam_game_id_set
 }
 
 fn page_box() -> gtk::Box {
@@ -549,16 +484,7 @@ pub fn server_list(nav: &Rc<Nav>) {
             server_options(&nav, &id);
         }
     ));
-    nav.push(
-        &page,
-        vec![
-            ("Select", "accept"),
-            ("Options", "options"),
-            ("Back", "back"),
-        ],
-        Vec::new(),
-        Some(options),
-    );
+    nav.push(&page, Vec::new(), Some(options));
     crate::perf::mark("server_list", "");
     let focus = first.unwrap_or(add);
     glib::idle_add_local_once(move || {
@@ -728,12 +654,7 @@ fn add_server(nav: &Rc<Nav>) {
         move |_| enter_address(&nav)
     ));
     page.append(&enter);
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
     let nav2 = nav.clone();
     nav.spawn(async move {
         loop {
@@ -837,12 +758,7 @@ fn enter_address(nav: &Rc<Nav>) {
         move |_| submit()
     });
     connect.connect_clicked(move |_| submit());
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
     glib::idle_add_local_once(move || {
         entry.grab_focus();
     });
@@ -913,12 +829,7 @@ pub(crate) fn sign_in_screen(nav: &Rc<Nav>, server: &Server, message: &str) {
     panels.add_named(&pw, Some("pw"));
 
     let qc_on = Rc::new(Cell::new(false));
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
 
     // Start (or restart) the Quick Connect wait.
     let start_qc: Rc<dyn Fn()> = Rc::new({
@@ -1101,12 +1012,7 @@ fn update_screen(nav: &Rc<Nav>) {
     page.append(&later);
     restart.set_visible(false);
     later.set_visible(false);
-    nav.push(
-        &page,
-        vec![("Select", "accept"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
 
     let updater = nav.shared.updater.clone();
     restart.connect_clicked(glib::clone!(

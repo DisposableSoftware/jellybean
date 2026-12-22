@@ -30,8 +30,6 @@ const HERO_DELAY: Duration = Duration::from_millis(150);
 /// Decoded backdrops kept per screen (`PERF-13`).
 const BACKDROP_CACHE: usize = 3;
 
-const HINTS: [(&str, &str); 2] = [("Select", "accept"), ("Back", "back")];
-
 /// The words on a card: title, year, and the letter shown until the poster arrives (`BRW-3`).
 pub fn card_text(item: &Item) -> (String, String, String) {
     if item.kind == "Episode" {
@@ -540,7 +538,7 @@ fn skeleton_card(landscape: bool) -> gtk::Box {
 
 fn skeleton_strip(landscape: bool, n: usize) -> gtk::ScrolledWindow {
     let strip = gtk::Box::builder()
-        .spacing(24)
+        .spacing(16)
         .css_classes(["focus-room"])
         .build();
     for _ in 0..n {
@@ -795,7 +793,7 @@ fn row(title: &str, cards: &[gtk::Button]) -> gtk::Box {
 fn row_shell(title: &str) -> (gtk::Box, gtk::Box, gtk::ScrolledWindow) {
     // `focus-room` leaves space for the focus outline, which a scrolled window would otherwise clip.
     let strip = gtk::Box::builder()
-        .spacing(24)
+        .spacing(16)
         .css_classes(["focus-room"])
         .build();
     let scroller = gtk::ScrolledWindow::builder()
@@ -857,7 +855,7 @@ fn watch_card(scroller: &gtk::ScrolledWindow, strip: &gtk::Box, card: &gtk::Butt
 }
 
 /// Room kept around a focused card in a row, in px: the outline and the glow (`LOOK-11`).
-const FOCUS_ROOM: i32 = 24;
+const FOCUS_ROOM: i32 = 16;
 
 /// Focus, with the outline, once the screen is on show.
 fn focus_later(w: &impl IsA<gtk::Widget>) {
@@ -1170,7 +1168,6 @@ pub fn home(nav: &Rc<Nav>, server: &Server) {
     });
     nav.push(
         &over_art(&hw.art, "scrim", &main),
-        HINTS.to_vec(),
         Vec::new(),
         Some(options),
     );
@@ -1822,7 +1819,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     overlay.add_overlay(&flash);
     content.append(&overlay);
     content.append(&more_status);
-    nav.push(&content, HINTS.to_vec(), Vec::new(), None);
+    nav.push(&content, Vec::new(), None);
 
     // One page: appends to the model; the first page also takes the focus.
     let fetch: Rc<dyn Fn(u64)> = Rc::new(glib::clone!(
@@ -2117,7 +2114,7 @@ fn columns_that_fit(window_width: i32, card_width: i32) -> u32 {
     if window_width <= 0 || card_width <= 0 {
         return 14;
     }
-    let fit = (window_width - 2 * 56 - 24) / (card_width + 24);
+    let fit = (window_width - 2 * 32) / (card_width + 16);
     (fit.max(1) as u32 + 2).min(14)
 }
 
@@ -2199,8 +2196,8 @@ fn card_grid() -> gtk::FlowBox {
         .homogeneous(true)
         .min_children_per_line(1)
         .max_children_per_line(14)
-        .row_spacing(28)
-        .column_spacing(24)
+        .row_spacing(20)
+        .column_spacing(16)
         .valign(gtk::Align::Start)
         .css_classes(["focus-room"])
         .build()
@@ -2234,7 +2231,7 @@ fn list_screen(
     let shown = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&feedback);
     content.append(&shown);
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    nav.push(&page(&content), Vec::new(), None);
     let ctx = Ctx::new(nav, server);
     let row_title = row_title.map(str::to_owned);
     let load: Rc<dyn Fn()> = Rc::new(glib::clone!(
@@ -2393,7 +2390,7 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
     let grid = card_grid();
     content.append(&feedback);
     content.append(&grid);
-    nav.push(&page(&content), HINTS.to_vec(), Vec::new(), None);
+    nav.push(&page(&content), Vec::new(), None);
     let ctx = Ctx::new(nav, server);
     let pending: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
     let latest = Rc::new(std::cell::Cell::new(0u32));
@@ -2636,7 +2633,6 @@ fn item_page(ctx: &Rc<Ctx>, item: &Item) {
     layout.append(&info);
     nav.push(
         &over_art(&art, "scrim-title", &page(&layout)),
-        HINTS.to_vec(),
         Vec::new(),
         Some(options),
     );
@@ -3071,22 +3067,22 @@ mod row_scroll_tests {
     fn a_page_comes_back_to_the_top_when_the_focus_is_in_its_first_band() {
         // Scrolled down 300 px, the focus returns to the first row (y 260): all the way up.
         assert_eq!(
-            page_scroll_target(300.0, 700.0, 260.0, 160.0, 24.0, Some(258.0)),
+            page_scroll_target(300.0, 700.0, 260.0, 160.0, 16.0, Some(258.0)),
             0.0
         );
         // A later row only scrolls as far as it needs, with room.
         assert_eq!(
-            page_scroll_target(0.0, 700.0, 800.0, 160.0, 24.0, Some(258.0)),
-            284.0
+            page_scroll_target(0.0, 700.0, 800.0, 160.0, 16.0, Some(258.0)),
+            276.0
         );
         assert_eq!(
-            page_scroll_target(300.0, 700.0, 500.0, 160.0, 24.0, Some(258.0)),
+            page_scroll_target(300.0, 700.0, 500.0, 160.0, 16.0, Some(258.0)),
             300.0
         );
         // With nothing focusable to compare to, it is the plain rule.
         assert_eq!(
-            page_scroll_target(300.0, 700.0, 100.0, 50.0, 24.0, None),
-            76.0
+            page_scroll_target(300.0, 700.0, 100.0, 50.0, 16.0, None),
+            84.0
         );
     }
 

@@ -91,7 +91,6 @@ pub fn open(nav: &Rc<Nav>) {
     }
     let list = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .halign(gtk::Align::Center)
         .css_classes(["focus-room", "settings-list"])
         .build();
     for (group, rows) in rows(&keys::live(), &keys::accel_label) {
@@ -150,12 +149,7 @@ pub fn open(nav: &Rc<Nav>) {
             .build(),
     );
     page.append(&scroller);
-    nav.push(
-        &page,
-        vec![("Scroll", "down"), ("Back", "back")],
-        Vec::new(),
-        None,
-    );
+    nav.push(&page, Vec::new(), None);
     glib::idle_add_local_once(glib::clone!(
         #[weak]
         scroller,

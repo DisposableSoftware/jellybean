@@ -13,9 +13,6 @@ fn gtk() {
     }
     crate::keys::tests::accelerators();
     crate::keys::tests::typing_keys();
-    assert!(crate::screens::steam_keyboard_hint(true, true));
-    assert!(!crate::screens::steam_keyboard_hint(true, false));
-    assert!(!crate::screens::steam_keyboard_hint(false, true));
     if windows {
         crate::window::tests::focus_moves_with_the_navigation_actions();
         crate::screens::tests::up_reaches_the_update_row();

@@ -46,8 +46,8 @@ Keep this table current: one line per module, with the spec IDs it implements.
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31
 src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CONF KEY-2
-src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, hint labels   KEY, WIN-6
-src/window.rs      the main window, hint bar, navigation actions             WIN, KEY-6
+src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, key labels   KEY
+src/window.rs      the main window, navigation actions             WIN, KEY-6
 src/address.rs     what the user types for a server address                  ACCT-7
 src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT-8, ACCT-14, ACCT-15
 src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
@@ -76,7 +76,7 @@ src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of token
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 scripts/manual/library.sh  the library bar, letter jumps, a collection, Continue Watching options, poster fallback, a failing page  BRW-11 to BRW-15 PERF-5 PERF-10
 scripts/manual/unreachable.sh  home from the cache with the server gone  ACCT-12
-src/screens.rs     the screens, the way back through them, the hint bar, the quit card      ACCT-1 to ACCT-13, ACCT-18, KEY-6, LOOK-23
+src/screens.rs     the screens, the way back through them, the quit card      ACCT-1 to ACCT-13, KEY-6, LOOK-23
 src/settings.rs    the settings screen, live settings, home options             SET-1 to SET-10
 src/help.rs        the keyboard shortcuts screen                              KEY-5, WIN-5
 scripts/manual/settings.sh  menu, changes written to config.ini, help, read-only symlink  SET KEY-5 WIN-5

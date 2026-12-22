@@ -37,7 +37,7 @@ window.jellybean label.heading {{ font-size: {body}px; font-weight: 700; }}
 window.jellybean label.row-title {{ font-size: {t3}px; font-weight: 800; margin-left: {room}px; }}
 window.jellybean scrolledwindow, window.jellybean viewport {{ background: transparent; }}
 window.jellybean .focus-room {{ padding: {room}px; }}
-window.jellybean .hint-bar label {{ font-size: {small}px; color: @subtext0; }}
+window.jellybean .player-hints label {{ font-size: {small}px; color: @subtext0; }}
 
 window.jellybean button {{
   min-height: {bh}px; padding: 0 {bp}px; border-radius: {br}px;
@@ -89,11 +89,11 @@ window.jellybean .scrim-title {{
   background-image: linear-gradient(to right, alpha(@base, 0.94) 0%, alpha(@base, 0.6) 50%, alpha(@base, 0.15) 100%),
                     linear-gradient(to bottom, alpha(@base, 0.1) 0%, alpha(@base, 0.5) 55%, @base 100%);
 }}
-window.jellybean .page-body {{ padding: {p40}px {pad}px; }}
+window.jellybean .page-body {{ padding: {edge_v}px {pad}px; }}
 window.jellybean .page-body > label.title-2 {{ margin-left: {room}px; }}
 window.jellybean .page-x {{ padding: 0 {pad}px; }}
-window.jellybean .hero-text {{ min-height: {hh}px; padding: {p40}px {hm}px {br}px {hm}px; }}
-window.jellybean .title-info {{ padding: {pad}px {hm}px; }}
+window.jellybean .hero-text {{ min-height: {hh}px; padding: {edge_v2}px {hm}px {br}px {hm}px; }}
+window.jellybean .title-info {{ padding: {pad2b}px {hm}px; }}
 window.jellybean .title-poster {{ padding-left: {hm}px; }}
 window.jellybean label.hero-title {{ font-size: {t4}px; font-weight: 800; }}
 window.jellybean label.hero-meta {{ color: @subtext0; font-weight: 700; }}
@@ -148,7 +148,7 @@ window.jellybean .player-picker button {{ min-width: {pw2}px; }}
         cp2 = p(6.0),
         cp3 = p(4.0),
         chp = p(16.0),
-        room = p(24.0),
+        room = p(16.0),
         glow = p(16.0),
         ow = p(4.0),
         oo = p(2.0),
@@ -160,14 +160,17 @@ window.jellybean .player-picker button {{ min-width: {pw2}px; }}
         pb = p(10.0),
         pb2 = p(8.0),
         pb3 = p(6.0),
-        hh = p(150.0),
+        hh = p(190.0),
         p40 = p(40.0),
-        hm = p(72.0),
+        hm = p(32.0),
         gl = p(112.0),
         sl = p(160.0),
         pbig = p(24.0),
         pbig2 = p(64.0),
-        pad = p(48.0),
+        pad = p(16.0),
+        edge_v = p(8.0),
+        edge_v2 = p(16.0),
+        pad2b = p(24.0),
         pad2 = p(96.0),
         pw2 = p(520.0),
         qw = p(240.0),
@@ -310,7 +313,10 @@ mod tests {
                 .expect("px");
             assert!(n >= 20, "{n}");
         }
-        assert!(css.contains(".focus-room { padding: 24px; }"));
+        assert!(css.contains(".focus-room { padding: 16px; }"));
         assert!(css.contains("transform: scale(1.04)"));
+        assert!(css.contains(".page-x { padding: 0 16px; }"));
+        assert!(css.contains(".page-body { padding: 8px 16px; }"));
+        assert!(!css.contains("hint-bar"), "LOOK-24: no bar under the page");
     }
 }
