@@ -6,6 +6,7 @@ mod browse;
 mod cli;
 mod config;
 mod discovery;
+mod focus_ring;
 mod help;
 mod homecache;
 mod imagecache;

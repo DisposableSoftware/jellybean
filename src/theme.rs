@@ -72,8 +72,8 @@ window.jellybean .library-head button {{ min-height: {lbh}px; }}
 window.jellybean gridview > child {{ padding: 0; }}
 window.jellybean gridview.card-grid {{ padding: {gpv}px {room}px; }}
 window.jellybean .thumb, window.jellybean .skeleton-thumb {{ min-width: {tw}px; min-height: {th}px; }}
-window.jellybean button.card.tv-focus .poster, window.jellybean button.card.tv-focus .thumb {{
-  outline: {ow}px solid @mauve; outline-offset: {oo}px; box-shadow: 0 0 {glow}px alpha(@mauve, 0.5);
+window.jellybean .focus-ring {{
+  border-radius: {pr}px; outline: {ow}px solid @mauve; outline-offset: {oo}px; box-shadow: 0 0 {glow}px alpha(@mauve, 0.5);
 }}
 window.jellybean .skeleton-line {{ background: alpha(@surface0, 0.55); border-radius: {pb}px; min-height: {pb2}px; min-width: {sl}px; }}
 window.jellybean .letter-flash {{ font-size: {t1}px; font-weight: 800; background: alpha(@mantle, 0.85); color: @mauve; border-radius: {pr}px; padding: {cp}px {p40}px; }}
@@ -328,6 +328,14 @@ mod tests {
         }
         assert!(css.contains(".focus-room { padding: 16px; }"));
         assert!(css.contains("transform: scale(1.04)"));
+        assert!(
+            css.contains(".focus-ring {\n  border-radius: 12px; outline: 4px solid @mauve;"),
+            "LOOK-25: the outline is on the ring layer"
+        );
+        assert!(
+            !css.contains("tv-focus .poster"),
+            "LOOK-25: a card's own tile carries no outline, a neighbour would paint over it"
+        );
         assert!(css.contains(".page-x { padding: 0 16px; }"));
         assert!(css.contains(".page-body { padding: 8px 16px; }"));
         assert!(!css.contains("hint-bar"), "LOOK-24: no bar under the page");

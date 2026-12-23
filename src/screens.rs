@@ -120,6 +120,7 @@ impl Nav {
             next_name: Cell::new(0),
             server: RefCell::new(None),
         });
+        crate::focus_ring::install(window, &nav.overlay);
         let marked: RefCell<Option<glib::WeakRef<gtk::Widget>>> = RefCell::new(None);
         window.connect_focus_widget_notify(move |w| {
             mark_focus(w, &marked);

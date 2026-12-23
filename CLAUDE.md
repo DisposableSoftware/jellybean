@@ -60,6 +60,8 @@ scripts/manual/perf.sh  start-up, home, library, focus-move and memory numbers f
 src/imagecache.rs  the poster cache on disk, the last decoded posters in memory, the decode on a worker thread   PERF-2 PERF-3 PERF-4 PERF-12 PERF-13
 src/homecache.rs   the last home rows on disk                                  PERF-9
 src/theme.rs       the TV look: scaled CSS, dark scheme, window class                  LOOK-9 to LOOK-12, LOOK-16, LOOK-19, LOOK-20
+src/focus_ring.rs  the focus outline and glow of a card, one widget above the whole screen  LOOK-25
+scripts/manual/focus-ring.sh  pixel check that the ring shows whole on a grid card and a home card  LOOK-25
 src/browse.rs      home, search, library (virtual grid, pages), series, season and title screens, cards, poster jobs, library bar and letter jumps, Continue Watching options   BRW-1 to BRW-15, LOOK-13 to LOOK-18, PERF-4 to PERF-14
 src/mpv.rs         the hand-written libmpv binding: async commands, render API, waker  PLAY-3
 src/player.rs      the player screen: GtkGLArea, overlay, keys, track list, error screen, reports, buffering line, reconnects  PLAY-1 to PLAY-11 KEY-8, LOOK-20, STRM
