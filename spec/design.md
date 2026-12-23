@@ -10,7 +10,7 @@ The look of Jellybean on a TV: slick to look at, snappy to use. `appearance.md` 
 
 ## Spacing scale (logical px at 720p, times the scale of `LOOK-10`)
 
-`4 · 8 · 12 · 16 · 24 · 32 · 48`. The page uses the whole window: nothing sits under it, and the margin to the edge of the window is 16 at the sides and 8 at the top and bottom. Every scrolled row and grid adds a focus room of 16 (outline 4, gap 2, scale growth up to 6 on a poster, the rest for the glow), so a card is never closer than 32 to the side of the window, 2.5 % of its width. That is what a TV with a little overscan needs, and more than the Steam Deck's 1280×800 does; the glow fades before the edge. Hero and title text start at the same 32 as the cards. Gap between cards 16. Gap between rows 24. Gap between a heading and its row 8. Text blocks in the hero use 12.
+`4 · 8 · 12 · 16 · 24 · 32 · 48`. The page uses the whole window: nothing sits under it, and the margin to the edge of the window is 16 at the sides and 8 at the top and bottom. Every scrolled row and grid adds a focus room of 16 (outline 4, gap 2, scale growth up to 6 on a poster, the rest for the glow), so a card is never closer than 32 to the side of the window, 2.5 % of its width. That is what a TV with a little overscan needs, and more than the Steam Deck's 1280×800 does; the glow fades before the edge. Hero and title text start at the same 32 as the cards. Gap between cards 16 in a row; in a grid 12 across and 20 down (the card carries 6 at each side and 10 above and below), and a grid poster is 156×234 against the 200×300 of a row, so a 1280-wide page shows 7 columns and two whole rows. Gap between rows 24. Gap between a heading and its row 8. Text blocks in the hero use 12.
 
 ## Type scale (px at 720p; nothing under 20)
 
@@ -26,7 +26,7 @@ Secondary text is `subtext0`, not smaller.
 
 ## Colour roles (Catppuccin mocha)
 
-`base` the page; `mantle` art placeholders and skeletons; `surface0` buttons, cards, chips; `surface1` a focused card or button, skeleton highlight; `text`; `subtext0` secondary text; `mauve` the one accent: focus, progress, the primary button; `red` errors only.
+`base` the page; `mantle` art placeholders under a loaded picture and skeletons; a poster tile with no picture is `surface0` with its letter in `subtext0`; `surface0` buttons, cards, chips; `surface1` a focused card or button, skeleton highlight; `text`; `subtext0` secondary text; `mauve` the one accent: focus, progress, the primary button; `red` errors only.
 
 ## Focus
 
@@ -39,7 +39,7 @@ Only these, each at most 150 ms, none delaying input: card scale on focus (120 m
 ## Screens
 
 - **Home.** Hero on top (backdrop of the focused card under a scrim, title, year and run time, two lines of overview), then the rows under it, scrolling: Continue Watching (landscape cards, 16:9, progress bar), the rows the data layer adds (Next Up, Latest: plain rows in the same style), Libraries (posters). The page heading and `Sign out` / `Servers` sit at the bottom. No art: the hero shows text on `base`.
-- **Library, series, season, search.** Heading, then a grid of poster cards (episodes as landscape cards). Loading shows skeleton cards; empty and error show a centred card with a short line and, for errors, `Try again`.
+- **Library, series, season, search.** Heading (in a library the sort and filter bar sits to the right of it on the same line, with 48 px buttons), then a grid of poster cards (episodes as landscape cards). Loading shows skeleton cards; empty and error show a centred card with a short line and, for errors, `Try again`.
 - **Title.** Backdrop full width behind a scrim, large title, chips (year, run time, rating, watched), overview, the primary button (`Resume from …` or `Play`), then `Play from the start`.
 - **Quit card.** `back` on the first screen dims the screen under a `base` scrim and shows a `mantle` card: the heading `Quit Jellybean?`, one line in `subtext0`, then `Stay` (primary, focused) and `Quit` side by side. It is the only dialog and it is part of the window, so it carries the theme, the focus outline and the scale like every other screen.
 - **Player.** Video, and a bottom bar over a scrim: title, a thin progress bar with the time, the state. It fades in on a key press and out after a few seconds. Track lists use the same card look as other panels.
