@@ -1679,6 +1679,104 @@ pub fn library_bar_focus(direction: gtk::DirectionType) -> bool {
     }
 }
 
+/// `down` or `up` in the grid when ordinary focus movement found no card: the next row is not
+/// made yet, so scroll to it (`BRW-2`). True when the key was used.
+pub fn library_grid_step(direction: gtk::DirectionType) -> bool {
+    let Some((Some(grid), _)) = BAR
+        .with(|b| b.borrow().clone())
+        .map(|(g, b)| (g.upgrade(), b))
+    else {
+        return false;
+    };
+    let Some(focus) = grid
+        .root()
+        .and_downcast::<gtk::Window>()
+        .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+    else {
+        return false;
+    };
+    grid.is_mapped()
+        && focus.is_ancestor(&grid)
+        && match direction {
+            gtk::DirectionType::Down => grid_step_beyond_view(&grid, &focus, true),
+            gtk::DirectionType::Up => grid_step_beyond_view(&grid, &focus, false),
+            _ => false,
+        }
+}
+
+/// The name of a grid cell is this and its position in the model.
+const CELL_NAME: &str = "lib-cell-";
+
+/// The grid only makes cells for what is on show, so when the next row is wholly below (or
+/// above) the view there is no card for focus to move to. Scroll to the item a row away and
+/// focus its card once its cell exists (`BRW-2`, `LOOK-21`). True when the key was used.
+fn grid_step_beyond_view(grid: &gtk::GridView, focus: &gtk::Widget, down: bool) -> bool {
+    let grid_widget: &gtk::Widget = grid.upcast_ref();
+    let mut at = Some(focus.clone());
+    let mut pos = None;
+    let mut cell_y = 0.0;
+    while let Some(w) = at {
+        if let Some(p) = w.widget_name().strip_prefix(CELL_NAME) {
+            pos = p.parse::<u32>().ok();
+        }
+        if w.parent().as_ref() == Some(grid_widget) {
+            cell_y = w.compute_bounds(grid_widget).map_or(0.0, |b| b.y());
+            break;
+        }
+        at = w.parent();
+    }
+    let Some(pos) = pos else { return false };
+    let mut columns = 0u32;
+    let mut c = grid.first_child();
+    while let Some(w) = c {
+        if w.compute_bounds(grid_widget)
+            .is_some_and(|b| (b.y() - cell_y).abs() < 2.0)
+        {
+            columns += 1;
+        }
+        c = w.next_sibling();
+    }
+    let columns = columns.max(1);
+    let n = grid.model().map_or(0, |m| m.n_items());
+    let target = if down {
+        if n == 0 || pos / columns >= (n - 1) / columns {
+            return false;
+        }
+        (pos + columns).min(n - 1)
+    } else {
+        if pos < columns {
+            return false;
+        }
+        pos - columns
+    };
+    crate::perf::mark("library_step", &target.to_string());
+    grid.scroll_to(target, gtk::ListScrollFlags::NONE, None);
+    let grid = grid.clone();
+    let tries = Cell::new(0);
+    glib::timeout_add_local(Duration::from_millis(30), move || {
+        let name = format!("{CELL_NAME}{target}");
+        let mut c = grid.first_child();
+        while let Some(w) = c {
+            let card = w
+                .first_child()
+                .filter(|f| f.widget_name() == name)
+                .and_then(|f| f.first_child());
+            if let Some(card) = card {
+                screens::focus_visibly(&card);
+                return glib::ControlFlow::Break;
+            }
+            c = w.next_sibling();
+        }
+        tries.set(tries.get() + 1);
+        if tries.get() < 20 {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+    true
+}
+
 fn bar_button(text: &str) -> gtk::Button {
     gtk::Button::builder().label(text).build()
 }
@@ -1729,7 +1827,10 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     let current: Rc<RefCell<Option<Item>>> = Rc::default();
     *ctx.on_focus.borrow_mut() = Some(Rc::new({
         let current = current.clone();
-        move |it| *current.borrow_mut() = Some(it.clone())
+        move |it| {
+            crate::perf::mark("library_focus", &it.name);
+            *current.borrow_mut() = Some(it.clone());
+        }
     }));
     let model = gio::ListStore::new::<glib::BoxedAnyObject>();
     let pages = Rc::new(Pages {
@@ -1801,6 +1902,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
             let (c, it) = (ctx.clone(), item.clone());
             let card = ctx.card(&item, move || open_item(&c, &it));
             set_card_room(&card);
+            cell.set_widget_name(&format!("{CELL_NAME}{}", li.position()));
             cell.append(&card);
             let end = model.n_items();
             if li.position() + NEAR_END >= end
