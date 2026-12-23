@@ -589,3 +589,19 @@ mod remote_tests {
         assert_eq!(save_note(None), None);
     }
 }
+
+#[cfg(test)]
+mod real_server_tests {
+    use super::*;
+    use crate::jellyfin::parse_play_info;
+
+    #[test]
+    fn a_real_servers_subtitle_file_is_added_after_the_embedded_tracks() {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("jellyfin/fixtures/playback-info-direct.json"))
+                .unwrap();
+        let info = parse_play_info("http://s", "i", &v).unwrap();
+        assert_eq!(mpv_id(&info.streams, StreamKind::Subtitle, 0), Some(2));
+        assert_eq!(mpv_id(&info.streams, StreamKind::Subtitle, 4), Some(1));
+    }
+}

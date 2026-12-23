@@ -5,6 +5,10 @@ edition = "2024"
 rust-version = "1.92"
 license = "MIT"
 
+[lib]
+name = "jellybean"
+path = "src/lib.rs"
+
 [[bin]]
 name = "jellybean"
 path = "src/main.rs"

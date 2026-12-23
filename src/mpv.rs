@@ -95,9 +95,7 @@ unsafe extern "C" {
         format: c_int,
         data: *mut c_void,
     ) -> c_int;
-    #[cfg(test)]
     fn mpv_set_property_string(h: *mut Handle, name: *const c_char, data: *const c_char) -> c_int;
-    #[cfg(test)]
     fn mpv_command(h: *mut Handle, args: *const *const c_char) -> c_int;
     fn mpv_command_async(h: *mut Handle, userdata: u64, args: *const *const c_char) -> c_int;
     fn mpv_observe_property(
@@ -286,7 +284,6 @@ impl Mpv {
         Ok(mpv)
     }
 
-    #[cfg(test)]
     pub fn command(&self, args: &[&str]) -> Result<(), String> {
         let owned: Vec<CString> = args.iter().map(|a| c(a)).collect();
         let mut ptrs: Vec<*const c_char> = owned.iter().map(|s| s.as_ptr()).collect();
@@ -338,7 +335,6 @@ impl Mpv {
         if r < 0 { Err(error_text(r)) } else { Ok(()) }
     }
 
-    #[cfg(test)]
     pub fn set(&self, name: &str, value: &str) -> Result<(), String> {
         // SAFETY: live handle, NUL-terminated strings.
         let r = unsafe { mpv_set_property_string(self.h, c(name).as_ptr(), c(value).as_ptr()) };

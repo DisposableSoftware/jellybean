@@ -913,15 +913,6 @@ fn a_real_servers_answer_gives_the_subtitle_file_without_the_token() {
     assert_eq!(info.default_subtitle, Some(0));
     assert_eq!(info.default_audio, Some(2));
     assert_eq!(
-        crate::tracks::mpv_id(&info.streams, StreamKind::Subtitle, 0),
-        Some(2),
-        "the file is added after the embedded track"
-    );
-    assert_eq!(
-        crate::tracks::mpv_id(&info.streams, StreamKind::Subtitle, 4),
-        Some(1)
-    );
-    assert_eq!(
         without_token("http://s/a.m3u8?x=1&api_key=T&y=2"),
         "http://s/a.m3u8?x=1&y=2"
     );

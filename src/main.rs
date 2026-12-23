@@ -1,21 +1,14 @@
-mod accounts;
 mod address;
 #[cfg(test)]
 mod art_tests;
 mod browse;
 mod cli;
-mod config;
 mod discovery;
 mod focus_ring;
 mod help;
-mod homecache;
-mod imagecache;
-mod jellyfin;
 mod keys;
 #[cfg(test)]
 mod layout_tests;
-mod mpv;
-mod perf;
 mod player;
 mod screens;
 mod screensaver;
@@ -32,6 +25,7 @@ mod ui_tests;
 mod window;
 
 use gtk::{gio, glib, prelude::*};
+use jellybean::{accounts, config, homecache, imagecache, jellyfin, mpv, perf};
 
 pub const APP_ID: &str = "io.github.DisposableSoftware.Jellybean";
 
