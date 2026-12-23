@@ -151,6 +151,7 @@ if [ -n "$NEW_PID" ]; then
   check "its APPIMAGE is the same path" "$A" "$(env_of APPIMAGE)"
   sleep 3
   shot "$OUT/gl-update-restarted.png"
+  check "the restarted app offers the remembered version without asking (UPD-2, UPD-3)" yes "$(grep -q . "$XDG_STATE_HOME/jellybean/self-update.ini" && grep -q "latest=$NEXT" "$XDG_STATE_HOME/jellybean/self-update.ini" && echo yes)"
   check "the next start did not ask the release server again within the hour (UPD-2)" "$ASKED" \
     "$(grep -c 'GET /api/latest' "$T/server.log")"
 fi

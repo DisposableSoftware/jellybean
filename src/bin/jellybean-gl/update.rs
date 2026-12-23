@@ -165,11 +165,11 @@ impl Update {
     /// Housekeeping and the check at start (`UPD-2`, `UPD-6`).
     pub fn start(&self) {
         self.tell(|u, _| {
-            let u = u.clone();
-            glib::MainContext::ref_thread_default().spawn_local(async move {
-                u.tidy().await;
-                u.check(false).await;
-            });
+            let ctx = glib::MainContext::ref_thread_default();
+            let tidy = u.clone();
+            ctx.spawn_local(async move { tidy.tidy().await });
+            let check = u.clone();
+            ctx.spawn_local(async move { check.check(false).await });
         });
     }
 
