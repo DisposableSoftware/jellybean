@@ -1,7 +1,13 @@
 #! /usr/bin/env nix-shell
-#! nix-shell -i bash -p jq grim wtype python3 util-linux iproute2
+#! nix-shell -i bash -p jq grim wtype python3 util-linux iproute2 bubblewrap
 # shellcheck shell=bash
-# Spec: UPD-2 to UPD-8.
+# Spec: UPD-2 to UPD-8, UPD-11, GL-23.
+# With a second argument the release offered is that file as it is (not a copy of the running
+# one): `self-update.sh Jellybean-0.7.2-x86_64.AppImage Jellybean-0.8.0-x86_64.AppImage` runs
+# the real GTK 0.7.2 release and offers it the GL build as 0.8.0 (NEXT_VERSION). The old
+# app updates itself to it, `Restart now` starts the GL app, which shows its sign-in notice
+# (the saved server has no session) and keeps `.previous`. Both run under bwrap with an empty
+# tmpfs over /nix (HIDE_NIX=0 turns that off).
 # The real AppImage updates itself: it runs from a temp ~/Applications with APPIMAGE set by
 # its own runtime, a server on 127.0.0.1 stands in for GitHub through the
 # JELLYBEAN_RELEASES_URL test hook and offers the next patch version (a copy of the same
@@ -34,6 +40,9 @@ VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 IFS=. read -r MAJ MIN PAT <<<"$VERSION"
 NEXT=$MAJ.$MIN.$((PAT + 1))
 IMG=${1:-dist/Jellybean-$VERSION-x86_64.AppImage}
+REL=${2:-}
+[ -z "$REL" ] || NEXT=${NEXT_VERSION:-0.8.0}
+[ -z "$REL" ] || [ -f "$REL" ] || { echo "no $REL" >&2; exit 2; }
 [ -f "$IMG" ] || { echo "no $IMG: run scripts/build-appimage.sh first" >&2; exit 2; }
 
 T=$(mktemp -d)
@@ -61,8 +70,10 @@ OLD_SHA=$(sha256sum "$A" | cut -d' ' -f1)
 NAME=Jellybean-$NEXT-x86_64.AppImage
 D=$T/srv/download/v$NEXT
 mkdir -p "$D" "$T/srv/api"
-cp "$IMG" "$D/$NAME"
-printf 'jellybean self-update test\n' >>"$D/$NAME"
+if [ -n "$REL" ]; then cp "$REL" "$D/$NAME"; else
+  cp "$IMG" "$D/$NAME"
+  printf 'jellybean self-update test\n' >>"$D/$NAME"
+fi
 NEW_SHA=$(sha256sum "$D/$NAME" | cut -d' ' -f1)
 SIZE=$(stat -c %s "$D/$NAME")
 printf '%s  steam-hero.png\n%s  %s\n' "$(printf '0%.0s' {1..64})" "$NEW_SHA" "$NAME" >"$D/SHA256SUMS"
@@ -108,7 +119,11 @@ jq -n --arg tag "v$NEXT" --arg name "$NAME" --argjson size "$SIZE" --arg sha "$N
      browser_download_url: ($u + "/download/" + $tag + "/SHA256SUMS")}]}' >"$T/srv/api/latest"
 export JELLYBEAN_RELEASES_URL=$U/api/latest
 
-printf '#!/bin/sh\nexec env APPIMAGE_EXTRACT_AND_RUN=1 "%s" "$@"\n' "$A" >"$T/run"
+if [ "${HIDE_NIX:-1}" = 1 ]; then
+  printf '#!/bin/sh\nexec bwrap --dev-bind / / --tmpfs /nix --setenv APPIMAGE_EXTRACT_AND_RUN 1 "%s" "$@"\n' "$A" >"$T/run"
+else
+  printf '#!/bin/sh\nexec env APPIMAGE_EXTRACT_AND_RUN=1 "%s" "$@"\n' "$A" >"$T/run"
+fi
 chmod +x "$T/run"
 BIN=$T/run
 pids() { swaymsg -t get_tree | jq -r '.. | objects | select(.app_id? == "'"$APP"'") | .pid'; }
@@ -161,9 +176,15 @@ if [ -n "$NEW_PID" ]; then
   focus_app
   sleep 1.5
   shot "$OUT/selfupdate-restarted.png"
-  for _ in $(seq 100); do [ -e "$A.previous" ] || break; sleep 0.2; done
-  check ".previous is gone once the new copy ran 10 s (UPD-6)" no \
-    "$([ -e "$A.previous" ] && echo yes || echo no)"
+  if [ -n "$REL" ]; then
+    sleep 12
+    check "the GL app never deletes .previous, the way back stays (UPD-11)" "$OLD_SHA" "$(sha "$A.previous")"
+    check "the GL app shows its notice: it is still running" yes "$(kill -0 "$NEW_PID" 2>/dev/null && echo yes)"
+  else
+    for _ in $(seq 100); do [ -e "$A.previous" ] || break; sleep 0.2; done
+    check ".previous is gone once the new copy ran 10 s (UPD-6)" no \
+      "$([ -e "$A.previous" ] && echo yes || echo no)"
+  fi
   check "the next start did not ask the server again within the hour (UPD-2)" "$ASKED" \
     "$(grep -c 'GET /api/latest' "$T/server.log")"
 fi

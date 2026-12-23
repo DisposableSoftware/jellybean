@@ -42,7 +42,7 @@ gkeys -k F3; sleep 0.6; shot "$OUT/gl-appimage-hud.png"
 gkeys -k F3
 gkeys -k Return; wait_ev play_requested
 for _ in $(seq 60); do grep -q "GET /Videos/t0/stream" "$FAKE/log" && break; sleep 0.2; done
-sleep 2   # under llvmpipe with vsync the picture goes black after about 4 s (known, see docs/gl-preview.md)
+sleep 2   # under llvmpipe with vsync the picture goes black after about 4 s (known, see docs/release-0.8.0.md)
 shot "$OUT/gl-appimage-play.png"
 colors=$(magick "$OUT/gl-appimage-play.png" -format %k info:)
 check "video is drawn (GL-11)" yes "$([ "${colors:-0}" -gt 300 ] && echo yes)"
