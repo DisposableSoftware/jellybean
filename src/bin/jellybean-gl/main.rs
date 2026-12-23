@@ -6,10 +6,12 @@ mod gfx;
 mod hud;
 mod images;
 mod input;
+mod listcard;
 mod nav;
 mod player;
 mod text;
 mod theme;
+mod title;
 
 use app::{App, Srv};
 use gfx::Gfx;
