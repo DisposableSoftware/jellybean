@@ -245,6 +245,34 @@ impl Gfx {
         }
     }
 
+    /// Puts the GL state back to its defaults before another library (libmpv) draws into the
+    /// same context: it assumes nothing of ours is left bound or enabled.
+    pub fn reset_state(&self) {
+        unsafe {
+            let gl = &self.gl;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.use_program(None);
+            gl.bind_vertex_array(None);
+            gl.bind_buffer(glow::ARRAY_BUFFER, None);
+            for unit in [glow::TEXTURE1, glow::TEXTURE0] {
+                gl.active_texture(unit);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+            }
+            for cap in [
+                glow::BLEND,
+                glow::SCISSOR_TEST,
+                glow::DEPTH_TEST,
+                glow::CULL_FACE,
+                glow::STENCIL_TEST,
+            ] {
+                gl.disable(cap);
+            }
+            gl.color_mask(true, true, true, true);
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 4);
+            gl.viewport(0, 0, self.width, self.height);
+        }
+    }
+
     pub fn renderer(&self) -> String {
         unsafe {
             format!(

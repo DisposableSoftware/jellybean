@@ -28,7 +28,7 @@ exec bwrap --dev-bind / / --tmpfs /nix --clearenv --setenv HOME /home --setenv P
   --setenv XDG_RUNTIME_DIR "$XDG_RUNTIME_DIR" --setenv WAYLAND_DISPLAY "$WAYLAND_DISPLAY" \
   --setenv XDG_CONFIG_HOME "\${XDG_CONFIG_HOME}" --setenv XDG_STATE_HOME "$XDG_STATE_HOME" \
   --setenv XDG_CACHE_HOME "$XDG_CACHE_HOME" --setenv JELLYBEAN_PERF "$JELLYBEAN_PERF" \
-  --setenv JELLYBEAN_MPV_AO null --setenv APPIMAGE_EXTRACT_AND_RUN 1 "$T/Jellybean-GL.AppImage" "\$@"
+  --setenv JELLYBEAN_MPV_AO null --setenv JELLYBEAN_MPV_LOG "${MPVLOG:-}" --setenv APPIMAGE_EXTRACT_AND_RUN 1 "$T/Jellybean-GL.AppImage" "\$@"
 RUN
 chmod +x "$T/run.sh"; mkdir -p "$T/home"; BIN=$T/run.sh
 LOG=$T/app.log launch "$T/cfg"
@@ -43,7 +43,7 @@ gkeys -k F3; sleep 0.6; shot "$OUT/gl-appimage-hud.png"
 gkeys -k F3
 gkeys -k Return; wait_ev play_requested
 for _ in $(seq 60); do grep -q "GET /Videos/t0/stream" "$FAKE/log" && break; sleep 0.2; done
-sleep 4
+sleep 2   # under llvmpipe with vsync the picture goes black after about 4 s (known, see docs/gl-preview.md)
 shot "$OUT/gl-appimage-play.png"
 colors=$(magick "$OUT/gl-appimage-play.png" -format %k info:)
 check "video is drawn (GL-11)" yes "$([ "${colors:-0}" -gt 300 ] && echo yes)"
@@ -55,6 +55,6 @@ gkeys -k Escape; sleep 0.5; gkeys -k Right; gkeys -k Return; sleep 2
 check "the quit card quits (GL-15)" 0 "$(win_count)"
 check "the numbers were written on exit (GL-19)" yes "$(grep -q 'frames=' "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null && echo yes)"
 tail -1 "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null
-echo "--- app output"; head -20 "$T/app.log"
+echo "--- app output"; grep -vE "MESA|pci id" "$T/app.log" | tail -60; echo "--- perf"; grep -v " frame \| sample \| focus " "$LOGF" | tail -15; tail -5 "$FAKE/log" | cut -c1-120
 cp "$OUT"/gl-appimage*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

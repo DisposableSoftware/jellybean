@@ -229,6 +229,7 @@ impl Player {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, g: &mut Gfx, t: &mut Text, s: f32, w: f32, h: f32, pw: i32, ph: i32) {
         self.frames += 1;
+        g.reset_state();
         if let Some(m) = &self.mpv {
             m.render_to(0, pw, ph);
         } else {

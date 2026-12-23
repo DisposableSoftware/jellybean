@@ -77,3 +77,15 @@ gamepad drove the buttons.
 Not checked: a real Steam Machine or Deck, gamescope, Steam Input with a real pad, HDMI-CEC
 keys, hardware decoding (the headless host has no VA-API through the image's Mesa), real
 Jellyfin libraries with many scripts in their titles.
+
+## Known issue
+
+On the test PC with Mesa's software renderer (llvmpipe, in a headless sway), the video
+goes black about four seconds after it starts, although libmpv keeps playing and reporting
+and the UI still draws. It does not happen with the same build on the PC's NVIDIA GPU, and
+it does not happen with `JELLYBEAN_GL_VSYNC=0` (swap without waiting for the display). The
+cause is not found. libmpv's own log shows the right window and video sizes the whole time.
+It is probably between Mesa's software Wayland swap and a frame callback that never comes,
+which a real GPU under gamescope should not do, but this is not checked. If the picture
+goes black on the Steam Machine, run it once with `JELLYBEAN_GL_VSYNC=0` (Steam launch
+options: `JELLYBEAN_GL_VSYNC=0 %command%`) and say whether that fixes it.
