@@ -73,73 +73,9 @@ pub fn dispatch(action: Action) -> bool {
     player.is_some_and(|p| p.act(action))
 }
 
-/// The options libmpv starts with (`PLAY-3`): hardware decoding on, and nothing of mpv's
-/// own user interface, config, scripts or key handling.
-pub fn mpv_options() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("config", "no"),
-        ("load-scripts", "no"),
-        ("load-stats-overlay", "no"),
-        ("load-console", "no"),
-        ("load-commands", "no"),
-        ("load-select", "no"),
-        ("load-positioning", "no"),
-        ("load-context-menu", "no"),
-        ("load-auto-profiles", "no"),
-        ("osc", "no"),
-        ("input-default-bindings", "no"),
-        ("input-vo-keyboard", "no"),
-        ("input-terminal", "no"),
-        ("terminal", "no"),
-        ("osd-level", "0"),
-        ("ytdl", "no"),
-        ("idle", "yes"),
-        ("vo", "libmpv"),
-        ("hwdec", "vaapi,vaapi-copy"),
-        ("sub-auto", "no"),
-        ("audio-file-auto", "no"),
-        ("audio-display", "no"),
-        // The network and the cache (`STRM-3`, `STRM-9`).
-        ("network-timeout", "10"),
-        (
-            "stream-lavf-o",
-            "reconnect=1,reconnect_streamed=1,reconnect_on_network_error=1,reconnect_delay_max=4",
-        ),
-        ("cache", "yes"),
-        ("demuxer-readahead-secs", "30"),
-        ("demuxer-max-bytes", "150MiB"),
-        ("demuxer-max-back-bytes", "50MiB"),
-        ("cache-pause-wait", "3"),
-        ("video-sync", "audio"),
-    ]
-}
-
-/// `mpv_options` plus what tests set in the environment: `JELLYBEAN_MPV_AO` is mpv's `ao`, for a
-/// machine with no sound server, and `JELLYBEAN_MPV_LOG` (`v`, `info`, `warn`) makes libmpv log to
-/// stderr at that level.
-pub fn mpv_options_with(env: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
-    let mut o: Vec<(String, String)> = mpv_options()
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-    if let Some(ao) = env("JELLYBEAN_MPV_AO").filter(|v| !v.is_empty()) {
-        o.push(("ao".into(), ao));
-    }
-    if let Some(level) = env("JELLYBEAN_MPV_LOG").filter(|v| !v.is_empty()) {
-        o.retain(|(k, _)| k != "terminal");
-        o.push(("terminal".into(), "yes".into()));
-        o.push(("msg-level".into(), format!("all={level}")));
-    }
-    // `JELLYBEAN_MPV_OPTS="name=value;name=value"`: more options, for trying settings.
-    if let Some(more) = env("JELLYBEAN_MPV_OPTS") {
-        for pair in more.split(';') {
-            if let Some((k, v)) = pair.split_once('=') {
-                o.push((k.trim().to_owned(), v.trim().to_owned()));
-            }
-        }
-    }
-    o
-}
+pub use jellybean::mpv::mpv_options_with;
+#[cfg(test)]
+use jellybean::mpv::mpv_options;
 
 /// How many times a lost connection is retried, and how long to wait between tries
 /// (`STRM-4`).

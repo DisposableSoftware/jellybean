@@ -353,6 +353,21 @@ fn create_missing(dir: &Path) {
     }
 }
 
+/// `WIN-7`: fullscreen when asked to, or, by default, when Steam Game Mode started the app.
+pub fn should_fullscreen(setting: Fullscreen, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    match setting {
+        Fullscreen::Always => true,
+        Fullscreen::Never => false,
+        Fullscreen::Auto => {
+            ["GAMESCOPE_WAYLAND_DISPLAY", "SteamGameId", "SteamAppId"]
+                .iter()
+                .any(|k| env(k).is_some_and(|v| !v.is_empty()))
+                || env("XDG_CURRENT_DESKTOP")
+                    .is_some_and(|v| v.split(':').any(|d| d == "gamescope"))
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

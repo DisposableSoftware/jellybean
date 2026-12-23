@@ -1,4 +1,3 @@
-use crate::config::Fullscreen;
 use crate::player::{self, Action};
 use crate::screens::{self, Nav};
 use crate::{config, help, keys, settings, theme};
@@ -84,20 +83,7 @@ pub fn open(app: &gtk::Application) {
     ));
 }
 
-/// `WIN-7`: fullscreen when asked to, or, by default, when Steam Game Mode started the app.
-pub fn should_fullscreen(setting: Fullscreen, env: &dyn Fn(&str) -> Option<String>) -> bool {
-    match setting {
-        Fullscreen::Always => true,
-        Fullscreen::Never => false,
-        Fullscreen::Auto => {
-            ["GAMESCOPE_WAYLAND_DISPLAY", "SteamGameId", "SteamAppId"]
-                .iter()
-                .any(|k| env(k).is_some_and(|v| !v.is_empty()))
-                || env("XDG_CURRENT_DESKTOP")
-                    .is_some_and(|v| v.split(':').any(|d| d == "gamescope"))
-        }
-    }
-}
+pub use jellybean::config::should_fullscreen;
 
 /// The navigation, options, menu and playback actions (`KEY-6` to `KEY-8`), and
 /// keyboard focus that stays visible (`KEY-11`). `back` and `options` go to the
@@ -230,6 +216,7 @@ pub fn add_input_actions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config::Fullscreen;
 
     /// `WIN-7`: the decision over fake environments.
     #[test]
