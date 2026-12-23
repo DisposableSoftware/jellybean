@@ -12,7 +12,7 @@ mod layout_tests;
 mod player;
 mod screens;
 mod screensaver;
-mod self_update;
+pub(crate) use jellybean::self_update;
 mod settings;
 #[cfg(test)]
 mod spec_tests;

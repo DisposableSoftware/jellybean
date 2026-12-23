@@ -9,5 +9,6 @@ pub mod imagecache;
 pub mod jellyfin;
 pub mod mpv;
 pub mod perf;
+pub mod self_update;
 #[cfg(test)]
 mod test_support;

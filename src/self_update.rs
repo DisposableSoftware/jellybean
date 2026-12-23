@@ -724,7 +724,7 @@ impl Updater {
         }
     }
 
-    pub(crate) fn set(&self, s: State) {
+    pub fn set(&self, s: State) {
         *self.state.borrow_mut() = s.clone();
         self.listeners.borrow_mut().retain(|f| f(&s));
     }

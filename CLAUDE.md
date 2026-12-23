@@ -57,7 +57,7 @@ src/address.rs     what the user types for a server address                  ACC
 src/accounts.rs    device id, servers and tokens in accounts.ini            ACCT-8, ACCT-14, ACCT-15
 src/jellyfin.rs    Jellyfin HTTP calls over libsoup (src/jellyfin/tests.rs has a fake server)  ACCT-7 to ACCT-17
 src/discovery.rs   LAN discovery over UDP 7359                               ACCT-6
-src/self_update.rs  release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-10
+src/self_update.rs  (in the library, both binaries) release check, download, checks, swap, record, restart, Updater  UPD-1 to UPD-10
 scripts/manual/browse.sh  sign in to the fake server and walk home, a library and a title, fullscreen  WIN-7 LOOK BRW
 scripts/manual/self-update.sh  the real AppImage updates itself from a fake release server  UPD
 src/perf.rs        timing lines for scripts/manual/perf.sh (JELLYBEAN_PERF)    PERF-1
