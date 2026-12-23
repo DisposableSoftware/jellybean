@@ -52,4 +52,74 @@ All numbers are from a headless sway on the development PC against `scripts/manu
 
 ## Results and recommendation
 
-Written when the slice is measured.
+Measured on 2026-12-23 on the development PC (an NVIDIA RTX 3090 on the proprietary driver, not a Deck-class GPU), in headless sway at 60 Hz, against `fake-jellyfin.py` with 40 ms an answer. Both apps were run the same way (`perf.sh` for GTK at `PERF_ITEMS=250`, `gl-perf.sh` for the slice). The tables above hold the numbers; the short version:
+
+| | GTK 0.7.2 | `jellybean-gl` slice |
+|---|---|---|
+| Cold start to first frame | 521 to 532 ms | 180 to 193 ms |
+| Cold start to home content | 790 to 795 ms | 231 to 256 ms (without the `/Users/Me` check, about 40 ms more) |
+| Frames while scrolling a 250-title library | not logged; key to frame 8 to 9 ms median, 15 ms p95, 16 to 18 ms max | 60 Hz held, no missed frame; 0.7 to 1.5 ms of CPU a frame; 0.2 to 0.3 ms of GPU and CPU together with vsync off |
+| RSS | 325 MB at start, 414 to 490 MB after scrolling | 192 to 250 MB |
+| Binary | 2.2 MB | 3.8 MB (with Inter inside) |
+| Package closure | 1,025 MB | 1,103 MB with both binaries (SDL3 +78 MB; GTK still linked) |
+| UI code for what exists | 7,782 lines (home, library, player and shell) | 3,767 lines (home, library, a player overlay, and the renderer, text, input and focus code the rest would reuse) |
+
+### What the slice proves
+
+- The bug classes that motivated the experiment cannot occur here. The grid is arithmetic (a row and a column, no recycled cells), the focus ring and the focused card are the last commands of the frame, whole-row snapping is `snap_top` (10 lines, tested over 36 rows), and a focus move that has nowhere to go stays put. `gl-focus-ring.sh` finds the ring whole in all four places it looks.
+- One GL context serves the UI and libmpv. libmpv's render context takes `SDL_GL_GetProcAddress` and the window's framebuffer; the overlay is drawn in the same frame afterwards. There is no `GtkGLArea` and no second surface.
+- SDL3 gives window, input and gamepad in one dependency: Wayland, high-DPI by pixel size (a 1280×720 window on a scale-2 output renders at 2560×1440 with UI scale 2), fullscreen, and a gamepad event path that a virtual joystick drove end to end.
+- cosmic-text is enough for text: kerning, three weights from one variable font, ellipsis and wrapping, with hinting, from a bundled font and no fontconfig.
+- The refactor to a library target cost nothing: the GTK binary and its 99 tests are unchanged.
+
+### What it does not prove, and what could not be verified
+
+- No real gamepad, no real CEC remote, no TV, no gamescope, no Steam Machine, no Steam Deck. Input was SDL's virtual joystick and `wtype`. Frame times are a 3090's: only the CPU times (0.6 to 3.5 ms a frame) carry over to weaker hardware, and the Deck's GPU should be measured. The numbers are from headless sway, where vsync is the compositor's timer.
+- Hardware decode was left at libmpv's default and the clip was decoded in software.
+- Start-up compares a slice with the whole app: the GL app does not check the session, read the home cache or load settings, and the GTK 520 ms is mostly GTK, GL and CSS set-up that a slice with fewer screens does not change. About 40 ms of the 540 ms gap is the missing check.
+- Real artwork, long titles in many scripts, 5,000-title libraries and the title, series and search screens were not tried. The 250 titles use generated stripes.
+
+### What is hard or missing for the rest of the app
+
+- **Text entry** (sign-in, search, Quick Connect codes, server address): SDL3 has `SDL_StartTextInput` and text events, but the field, the caret, selection, copy and paste, and password masking would be ours. On the Deck, Steam+X opens Steam's own keyboard, which types into the focused window as key and text events, so it should work, but this was not tried.
+- **IME and composition**: SDL gives editing events with candidates; drawing the composition and the candidate list is ours. CJK input in a TV app is rare; it is a feature GTK gives for free.
+- **Fonts**: only Inter is loaded. A title in CJK, Arabic, Hebrew or Devanagari shows boxes. A fallback needs bundled fonts (Noto Sans CJK is about 16 MB as a collection; a subset is smaller) in the binary or the AppImage. SteamOS has no fontconfig guarantee, so bundling is needed anyway. cosmic-text without fontconfig will use only what we load.
+- **Accessibility**: no AT-SPI at all. For a controller-first TV app this matters little today, but it is a loss against GTK, and not one a later change could cheaply win back.
+- **Animation**: the focus scale is a 120 ms ease inside `App`. Screen fades, the overlay fade, row scrolling and skeletons need a small tween type; not hard, and the spec allows only 150 ms effects.
+- **Mouse and touch**: the GTK app gets pointer and touch for free. Hit-testing our own layout is easy (we hold every rectangle) but is more code and was not written. The Deck's touch screen and the trackpads would need it.
+- **Packaging**: `nix/package.nix` takes `withGl` and the package builds, tests and runs outside the devshell. SDL3 adds 78 MB to the closure, and `nix/appimage.nix` would need SDL3's Wayland, libdecor and audio libraries in the image and its launcher to point them at Mesa as it does now. The binary still links GTK 4, libsoup, GLib, pango and cairo because the shared code uses libsoup for HTTP, GdkTexture for decoding, GKeyFile for `accounts.ini` and the GLib main loop for async work. The closure would only shrink if those moved to crates (an HTTP client, an image decoder), each a decision for you, or to leaner GLib-only use. Until then the new UI pays for SDL3 on top of GTK.
+- **Gamescope**: SDL3 supports it and Steam Input arrives as a gamepad, but it was not run. Frame pacing, fullscreen and the window class need a real Game Mode session.
+- **Process shape**: GLib's main context is iterated by hand from the SDL loop. It works and the key-to-frame times are low, but a missed iteration would stall libsoup, so an idle loop has a 6 ms timeout.
+- **Tests and scripts**: the 30 manual scripts drive keys and read screenshots, so most would carry over with a GL window class, but the ones that read GTK titles or widget geometry need rewriting. The unit tests of the UI logic (focus, snapping, layout) are plain functions and are easier to write than before.
+
+### Work left to port the rest, roughly
+
+The slice's 1,700 lines of renderer, text, input, image and focus code are reusable. The GTK files not covered are `settings.rs` (628 lines), `help.rs` (204), most of `screens.rs` (sign-in, Quick Connect, the server list, the quit card: about 1,000), the title, series, season and search parts of `browse.rs` (about 1,800), and the player's track pickers, error screen, subtitle search, reports and reconnects (about 1,400 of the 2,291 lines; the report and reconnect logic can move out of the UI first). That is about 5,000 lines of GTK to rewrite as 3,500 to 4,500 lines of scene code, plus a text field, a list and a dialog widget (about 600), a tween type, a fallback font and pointer hit-testing. Five to seven weeks of one person's work with the tests and manual scripts, plus a real Deck for every step that touches input.
+
+### Recommendation: continue, in two steps, with a stop after each
+
+The measured gap is large where the user feels it: the app opens in a third of the time, uses a third less memory, never drops a frame while scrolling, and the focus, z-order and scroll bugs the experiment targeted are impossible by construction. The slice was 3,300 lines of code, so the cost of the full port is bounded and the risk is in what the slice skipped, not in drawing.
+
+1. **Stop or go on a real Steam Deck (or Steam Machine) in Game Mode.** Run `gl-perf.sh` there with the AppImage-style Mesa, check vsync and pacing in gamescope, a real gamepad and the CEC remote's keys, and hardware decode with the overlay. If gamescope or the input path misbehaves, stop: the gains are not worth a fight with the platform.
+2. **Stop or go on text entry.** Build the sign-in or search screen (a text field, Steam's keyboard through Steam+X, paste). If typing is poor on the Deck, stop, or take the hybrid below.
+3. Then port the remaining screens in the order above, keeping GTK as the default binary until the GL one has every `done` requirement.
+
+If either gate fails, the **hybrid** is the fallback and is cheaper than it sounds: keep GTK for the shell, sign-in, search, settings and everything with text entry, and draw only the home rows and the library grid in one `GtkGLArea` with this renderer. That removes the GridView, focus and z-order bugs, keeps text entry, IME and accessibility, and loses the start-up and memory gains (GTK's own 520 ms stays). It needs no SDL3, so the closure does not grow. Stopping outright is the right choice only if the Deck run shows the GTK start-up and focus problems are not what users feel.
+
+### Re-running
+
+```sh
+nix develop -c cargo build --release --features gl --bin jellybean-gl
+HEADLESS_RES=1280x720 HEADLESS_SCALE=1 nix develop -c scripts/manual/headless.sh scripts/manual/gl-perf.sh
+GL_ARGS=--fullscreen HEADLESS_RES=3840x2160 HEADLESS_SCALE=1 nix develop -c scripts/manual/headless.sh scripts/manual/gl-perf.sh
+nix develop -c scripts/manual/headless.sh scripts/manual/gl-browse.sh   # also gl-smoke, gl-input, gl-focus-ring, gl-player
+nix build .#jellybean-gl -o result-gl                                   # both binaries, tests included
+```
+
+`gl-perf.sh` takes `GL_VSYNC=0 GL_FINISH=1` for the cost of a frame with the swap not waiting. `JELLYBEAN_GL_FRAMES=1` writes every frame to the perf log, `JELLYBEAN_GL_PAD` drives a virtual gamepad.
+
+### Commits on `custom-renderer`
+
+- `d63d738` spec: this file (the slice and how it is judged)
+- `a1ed693` the non-UI code moves to a library target (GTK binary and tests unchanged)
+- `fac1a04` jellybean-gl: the slice, its tests and scripts, packaging (`withGl`)
