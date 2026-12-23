@@ -5,12 +5,13 @@
 #   minor: a requirement became done or partial (new behaviour shipped)
 #   patch: anything else that changes the package (src, data, nix, Cargo files)
 #   none:  only spec, docs, scripts or tooling changed
+# Prerelease tags such as v0.7.2-gl.1 are not releases and are ignored.
 # Usage: scripts/release-check.sh [REV]   (REV defaults to HEAD)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 rev=${1:-HEAD}
-tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$rev" 2>/dev/null || true)
+tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' "$rev" 2>/dev/null || true)
 if [ -z "$tag" ]; then echo "minor"; echo "no v* tag yet"; exit 0; fi
 if [ "$(git rev-list --count "$tag..$rev")" = 0 ]; then echo none; echo "nothing since $tag"; exit 0; fi
 

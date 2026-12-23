@@ -18,7 +18,7 @@ case $1 in
   *) echo "bad level: $1" >&2; exit 2 ;;
 esac
 git rev-parse -q --verify "refs/tags/v$new" >/dev/null && { echo "v$new already exists" >&2; exit 1; }
-prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)
+prev=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*-*' 2>/dev/null || true)
 date=$(date +%F)
 ids=$(scripts/release-check.sh | tail -n +2 | grep -E '^[A-Z]+-[0-9]+ is now ' | cut -d' ' -f1 || true)
 
