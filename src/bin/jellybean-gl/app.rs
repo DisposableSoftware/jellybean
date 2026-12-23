@@ -187,6 +187,7 @@ pub struct App {
     /// No saved server or sign-in: nothing to load, `back` and `accept` quit (`GL-21`).
     pub blocked: bool,
     pending_reports: Rc<std::cell::Cell<u32>>,
+    pub upd: crate::update::Update,
 }
 
 /// The quit card after `a` (`GL-15`): its new state, and whether the app quits.
@@ -284,6 +285,7 @@ impl App {
     pub fn new(srv: Srv, width: i32, height: i32, renderer: String) -> Self {
         let app = Self::new_without_fetch(srv, width, height, renderer);
         perf::mark("home_open", "");
+        app.upd.start();
         app.fetch_home();
         app
     }
@@ -315,6 +317,7 @@ impl App {
             hud: Hud::new(renderer),
             blocked: false,
             pending_reports: Rc::default(),
+            upd: crate::update::Update::new(),
         }
     }
 
@@ -416,6 +419,10 @@ impl App {
 
     /// Turns what the network brought into rows once, and keeps the library paged in.
     pub fn update(&mut self) {
+        if self.upd.sync(self.screen == Screen::Player) {
+            self.dirty = true;
+        }
+        self.quit |= self.upd.restart;
         if self.home.is_none() {
             let d = self.data.borrow();
             if let (Some(v), Some(r), Some(n), Some(l)) =
@@ -637,6 +644,15 @@ impl App {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        if self.screen == Screen::Home
+            && self.quit_card.is_none()
+            && self.data.borrow().home_error.is_none()
+            && self
+                .upd
+                .act(a, self.home.as_ref().is_none_or(|h| h.row == 0))
+        {
+            return;
+        }
         if self.screen == Screen::Home && self.act_overlay(a) {
             perf::mark("focus", &self.focus_desc());
             return;
@@ -1169,6 +1185,8 @@ impl App {
             return;
         }
         self.draw_rows(g, t, s, w, h);
+        self.upd.draw_button(g, t, s, w);
+        self.upd.draw_screen(g, t, s, w, h);
         if let Some(i) = self.quit_card {
             Self::panel(
                 g,
@@ -1291,7 +1309,7 @@ impl App {
                     if x > w || x + cw < 0.0 {
                         continue;
                     }
-                    if ri == frow && ci == fcol {
+                    if ri == frow && ci == fcol && !self.upd.focus {
                         focused = Some((it.clone(), kind, x, y + ROW_HEAD));
                         continue;
                     }

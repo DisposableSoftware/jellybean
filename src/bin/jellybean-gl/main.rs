@@ -10,6 +10,7 @@ mod nav;
 mod player;
 mod text;
 mod theme;
+mod update;
 
 use app::{App, Srv};
 use gfx::Gfx;
