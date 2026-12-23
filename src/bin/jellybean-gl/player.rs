@@ -6,10 +6,12 @@ use crate::gfx::{Gfx, Rect};
 use crate::input::Action;
 use crate::text::Text;
 use crate::theme::*;
-use jellybean::jellyfin::Item;
+use jellybean::jellyfin::{Item, PlayInfo, PlayMethod, Report, ReportKind};
 use jellybean::mpv::{EndReason, Event, Mpv, Value};
 use std::os::raw::{c_char, c_void};
 use std::time::{Duration, Instant};
+
+const PROGRESS_EVERY: Duration = Duration::from_secs(10);
 
 pub type ProcAddress = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
 
@@ -23,25 +25,23 @@ pub struct Player {
     pub error: Option<String>,
     shown_until: Instant,
     pub frames: u64,
+    meta: Option<Meta>,
+    pub hwdec: String,
+    loaded: bool,
+    start_reported: bool,
+    next_progress: Instant,
+    pause_changed: bool,
 }
 
-const OPTIONS: &[(&str, &str)] = &[
-    ("config", "no"),
-    ("load-scripts", "no"),
-    ("osc", "no"),
-    ("input-default-bindings", "no"),
-    ("input-vo-keyboard", "no"),
-    ("input-terminal", "no"),
-    ("terminal", "no"),
-    ("osd-level", "0"),
-    ("ytdl", "no"),
-    ("idle", "yes"),
-    ("vo", "libmpv"),
-    ("sub-auto", "no"),
-    ("audio-display", "no"),
-    ("network-timeout", "10"),
-    ("keep-open", "no"),
-];
+/// What the reports to the server carry (`GL-17`).
+struct Meta {
+    item_id: String,
+    media_source_id: String,
+    play_session_id: String,
+    method: PlayMethod,
+    audio: Option<i64>,
+    subtitle: Option<i64>,
+}
 
 impl Player {
     pub fn pending(item: Item) -> Self {
@@ -55,27 +55,24 @@ impl Player {
             error: None,
             shown_until: Instant::now() + Duration::from_secs(4),
             frames: 0,
+            meta: None,
+            hwdec: String::new(),
+            loaded: false,
+            start_reported: false,
+            next_progress: Instant::now(),
+            pause_changed: false,
         }
     }
 
     /// Starts libmpv and its render context. The GL context must be current.
     pub fn start(
-        url: &str,
+        info: &PlayInfo,
         header: &str,
         start: f64,
         proc_address: ProcAddress,
         wl_display: *mut c_void,
     ) -> Result<Self, String> {
-        let mut opts: Vec<(String, String)> = OPTIONS
-            .iter()
-            .map(|(k, v)| (k.to_string(), v.to_string()))
-            .collect();
-        if let Ok(ao) = std::env::var("JELLYBEAN_MPV_AO") {
-            opts.push(("ao".into(), ao));
-        }
-        if let Ok(hw) = std::env::var("JELLYBEAN_MPV_HWDEC") {
-            opts.push(("hwdec".into(), hw));
-        }
+        let opts = jellybean::mpv::mpv_options_with(&|k| std::env::var(k).ok());
         let refs: Vec<(&str, &str)> = opts.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let mut mpv = Mpv::new(&refs)?;
         mpv.create_render_with(proc_address, wl_display)?;
@@ -83,7 +80,9 @@ impl Player {
         mpv.observe("time-pos", 1);
         mpv.observe("duration", 2);
         mpv.observe("pause", 3);
-        let mut args = vec!["loadfile", url];
+        mpv.observe("hwdec-current", 4);
+        mpv.observe("seeking", 5);
+        let mut args = vec!["loadfile", info.url.as_str()];
         let start_opt;
         if start > 1.0 {
             start_opt = format!("start={start:.1}");
@@ -100,6 +99,19 @@ impl Player {
             error: None,
             shown_until: Instant::now() + Duration::from_secs(4),
             frames: 0,
+            meta: Some(Meta {
+                item_id: info.item_id.clone(),
+                media_source_id: info.media_source_id.clone(),
+                play_session_id: info.play_session_id.clone(),
+                method: info.method,
+                audio: info.default_audio,
+                subtitle: info.default_subtitle,
+            }),
+            hwdec: String::new(),
+            loaded: false,
+            start_reported: false,
+            next_progress: Instant::now() + PROGRESS_EVERY,
+            pause_changed: false,
         })
     }
 
@@ -139,7 +151,11 @@ impl Player {
                 Event::Property(name, v) => match (name.as_str(), v) {
                     ("time-pos", Value::Double(d)) => self.pos = d,
                     ("duration", Value::Double(d)) => self.dur = d,
-                    ("pause", Value::Flag(p)) => self.paused = p,
+                    ("pause", Value::Flag(p)) => {
+                        self.paused = p;
+                        self.pause_changed = true;
+                    }
+                    ("hwdec-current", Value::Text(t)) => self.hwdec = t,
                     _ => {}
                 },
                 Event::EndFile(EndReason::Error(e)) => {
@@ -149,11 +165,57 @@ impl Player {
                     jellybean::perf::mark("mpv_end", &format!("{r:?}"));
                     ended = true;
                 }
+                Event::FileLoaded => self.loaded = true,
                 Event::Shutdown => ended = true,
                 _ => {}
             }
         }
         ended
+    }
+
+    fn report(&self) -> Option<Report> {
+        let m = self.meta.as_ref()?;
+        Some(Report {
+            item_id: m.item_id.clone(),
+            media_source_id: m.media_source_id.clone(),
+            play_session_id: m.play_session_id.clone(),
+            position_ticks: (self.pos * 10_000_000.0) as i64,
+            paused: self.paused,
+            audio: m.audio,
+            subtitle: m.subtitle,
+            method: m.method,
+            failed: self.error.is_some(),
+        })
+    }
+
+    /// What the server is to be told now (`GL-17`): the start once the file is loaded, then
+    /// progress every 10 s and when pause changes.
+    pub fn due_reports(&mut self) -> Vec<(ReportKind, Report)> {
+        let mut out = Vec::new();
+        if !self.loaded {
+            return out;
+        }
+        let Some(r) = self.report() else { return out };
+        if !self.start_reported {
+            self.start_reported = true;
+            self.pause_changed = false;
+            self.next_progress = Instant::now() + PROGRESS_EVERY;
+            out.push((ReportKind::Start, r));
+        } else if self.pause_changed || Instant::now() >= self.next_progress {
+            self.pause_changed = false;
+            self.next_progress = Instant::now() + PROGRESS_EVERY;
+            out.push((ReportKind::Progress, r));
+        }
+        out
+    }
+
+    /// The report when playback ends, if the server was told it began.
+    pub fn stopped_report(&self) -> Option<Report> {
+        if self.start_reported {
+            self.report()
+        } else {
+            None
+        }
     }
 
     pub fn close(&mut self) {

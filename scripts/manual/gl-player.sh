@@ -26,6 +26,7 @@ check "video is drawn: many colours on screen (GL-11)" yes "$([ "${colors:-0}" -
 sleep 5
 shot "$OUT/gl-player-2.png"
 gkeys -k space; sleep 0.6
+check "a pause is reported as progress (GL-17)" yes "$(grep -q "POST /Sessions/Playing/Progress" "$FAKE/log" && echo yes)"
 shot "$OUT/gl-player-paused.png"
 gkeys -k Escape; sleep 1
 shot "$OUT/gl-player-back.png"

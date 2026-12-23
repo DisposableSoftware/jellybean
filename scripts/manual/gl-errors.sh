@@ -1,0 +1,45 @@
+#! /usr/bin/env nix-shell
+#! nix-shell -i bash -p wtype jq grim python3 imagemagick
+# shellcheck shell=bash
+# Spec: GL-14. A refused token and a server that is gone each show one line on screen, and
+# `back` quits. Also the HUD of GL-19 (F3) with its screenshot and the line written on exit.
+#   HEADLESS_RES=1280x720 HEADLESS_SCALE=1 nix develop -c scripts/manual/headless.sh scripts/manual/gl-errors.sh
+cd "$(dirname "$0")/../.." || exit 1
+. scripts/manual/gl-lib.sh
+require_no_instance
+gl_setup 250 0 0
+# 1. the token is refused
+touch "$FAKE/expire"
+LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
+wait_ev home_error; sleep 1
+shot "$OUT/gl-error-token.png"
+check "a refused token is named (GL-14)" yes "$(grep ' home_error ' "$LOGF" | grep -q 'refused the saved sign-in' && echo yes)"
+gkeys -k Escape; sleep 1.2
+check "back quits from the error (GL-14)" 0 "$(win_count)"
+# 2. the server is gone
+rm -f "$FAKE/expire"; kill "$FPID"; wait "$FPID" 2>/dev/null; FPID=
+: >"$LOGF"
+LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
+wait_ev home_error; sleep 1
+shot "$OUT/gl-error-gone.png"
+check "an unreachable server is named (GL-14)" yes "$(grep ' home_error ' "$LOGF" | grep -q "Can't reach Fake Jelly" && echo yes)"
+gkeys -k Escape; sleep 1.2
+check "back quits from the error (GL-14)" 0 "$(win_count)"
+# 3. the HUD, on a working server
+rm -f "$FAKE/port"; scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
+for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
+printf '[device]\nid=gldevice\n\n[server s1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' \
+  "$(cat "$FAKE/port")" >"$T/state/jellybean/accounts.ini"
+: >"$LOGF"
+LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
+wait_ev home_content; sleep 1.5
+gkeys -k F3; sleep 0.8
+shot "$OUT/gl-hud.png"
+gkeys -k Right -k Right -k Right -k Left -k Left; sleep 0.5
+gkeys -k Escape; gkeys -k Right; gkeys -k Return; sleep 1.5
+check "the quit card quit (GL-15)" 0 "$(win_count)"
+LINE=$(tail -1 "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null)
+echo "$LINE"
+check "gl-perf.log has the session's numbers (GL-19)" yes "$(grep -q 'interval_p50=' <<<"$LINE" && grep -q 'renderer=' <<<"$LINE" && echo yes)"
+cp "$OUT"/gl-error*.png "$OUT"/gl-hud.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
+exit $FAILS

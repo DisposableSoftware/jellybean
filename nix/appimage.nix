@@ -11,6 +11,9 @@
   gtk4,
   jellybeanFull,
   mkAppImage,
+  # The GL preview (spec/renderer.md, GL-20) is the same image around another binary.
+  binary ? "jellybean",
+  imageName ? "Jellybean",
 }:
 let
   # GTK's own media backend pulls GStreamer, Python, FFmpeg and more (about 300 MB) for
@@ -72,12 +75,12 @@ let
     export GSK_RENDERER=ngl
     export VK_DRIVER_FILES=${mesa}/share/vulkan/icd.d/radeon_icd.x86_64.json:${mesa}/share/vulkan/icd.d/lvp_icd.x86_64.json
     export LD_LIBRARY_PATH=${mesa}/lib:${libglvnd}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
-    exec ${jellybean}/bin/jellybean "$@"
+    exec ${jellybean}/bin/${binary} "$@"
   '';
 in
 (mkAppImage {
   program = "${launcher}";
-  name = "Jellybean-${version}-x86_64.AppImage";
+  name = "${imageName}-${version}-x86_64.AppImage";
   inherit apprun;
   squashfsArgs = [
     "-comp"

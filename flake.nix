@@ -32,6 +32,13 @@
           mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
           nix-appimage-src = nix-appimage;
         };
+        x86_64-linux.appimage-gl = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
+          jellybeanFull = self.packages.x86_64-linux.jellybean-gl;
+          mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
+          nix-appimage-src = nix-appimage;
+          binary = "jellybean-gl";
+          imageName = "Jellybean-GL";
+        };
       };
 
       devShells = forAll (pkgs: {

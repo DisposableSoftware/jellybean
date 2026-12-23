@@ -3,6 +3,7 @@
 
 mod app;
 mod gfx;
+mod hud;
 mod images;
 mod input;
 mod nav;
@@ -47,8 +48,7 @@ fn main() {
     perf::init();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cfg = config::get();
-    let fullscreen =
-        args.iter().any(|a| a == "--fullscreen") || cfg.fullscreen == config::Fullscreen::Always;
+    let fullscreen = fullscreen_wanted(&args, cfg.fullscreen, &|k| std::env::var(k).ok());
     let (lw, lh) = std::env::var("JELLYBEAN_GL_SIZE")
         .ok()
         .and_then(|s| parse_size(&s))
@@ -126,6 +126,7 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     let (pw, ph) = window.size_in_pixels();
     let mut app = App::new(
         Srv {
+            name: server.name.clone(),
             client,
             address: server.address.clone(),
             token: session.token.clone(),
@@ -133,6 +134,7 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         },
         pw as i32,
         ph as i32,
+        gfx.renderer(),
     );
 
     let mut pump = sdl.event_pump().map_err(|e| e.to_string())?;
@@ -185,6 +187,10 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
                     repeat,
                     ..
                 } => {
+                    if keycode == Some(sdl3::keyboard::Keycode::F3) {
+                        app.hud.on = !app.hud.on;
+                        app.dirty = true;
+                    }
                     if let Some(a) = keymap.lookup(keycode, raw, keymod) {
                         let _ = repeat;
                         app.act(a);
@@ -198,6 +204,10 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
                     }
                 }
                 Event::GamepadButtonDown { button, .. } => {
+                    if button == sdl3::gamepad::Button::Back {
+                        app.hud.on = !app.hud.on;
+                        app.dirty = true;
+                    }
                     perf::mark("pad_button", &format!("{button:?}"));
                     if let Some(a) = input::button_action(button) {
                         app.act(a);
@@ -222,11 +232,12 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         bench.step(&mut app);
         while ctx.iteration(false) {}
         app.update();
+        app.tick_player();
         if let Some((answer, item)) = app.take_play() {
             let made = answer.and_then(|info| {
                 let header = app.srv.client.auth_header(Some(&app.srv.token));
                 player::Player::start(
-                    &info.url,
+                    &info,
                     &header,
                     item.position_ticks as f64 / 1e7,
                     proc_address,
@@ -262,6 +273,8 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         let now = Instant::now();
         let interval = now - last_swap;
         last_swap = now;
+        app.hud
+            .record(interval.as_secs_f32() * 1000.0, cpu.as_secs_f32() * 1000.0);
         frame_no += 1;
         app.dirty = false;
         if let Some(k) = key_submit {
@@ -304,10 +317,49 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         }
         let _ = frame_no;
     }
-    if let Some(p) = &mut app.player {
-        p.close();
+    if app.player.is_some() {
+        app.close_player();
     }
+    let until = Instant::now() + Duration::from_millis(600);
+    while app.reports_pending() > 0 && Instant::now() < until {
+        ctx.iteration(false);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    write_perf_log(&app, (app.width, app.height));
     Ok(())
+}
+
+/// `--fullscreen` and `--windowed` win; else `[window] fullscreen` and Game Mode (`GL-13`).
+fn fullscreen_wanted(
+    args: &[String],
+    setting: config::Fullscreen,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    if args.iter().any(|a| a == "--windowed") {
+        return false;
+    }
+    args.iter().any(|a| a == "--fullscreen") || config::should_fullscreen(setting, env)
+}
+
+/// Appends the session's numbers to `$XDG_STATE_HOME/jellybean/gl-perf.log` (`GL-19`).
+fn write_perf_log(app: &App, size: (i32, i32)) {
+    use std::io::Write;
+    if app.hud.frames() == 0 {
+        return;
+    }
+    let dir = accounts::dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let when = gtk::glib::DateTime::now_local()
+        .ok()
+        .and_then(|d| d.format_iso8601().ok())
+        .map_or_else(String::new, |s| s.to_string());
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("gl-perf.log"))
+    {
+        let _ = writeln!(f, "{}", app.hud.summary(size, app.scale(), &when));
+    }
 }
 
 fn cfg_keybindings() -> std::collections::HashMap<String, Vec<String>> {
@@ -507,4 +559,47 @@ fn button_index(name: &str) -> Option<i32> {
         "rb" => SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER.0,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use config::Fullscreen;
+
+    fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    #[test]
+    fn fullscreen_follows_the_flags_then_the_config_then_game_mode() {
+        let none: &[String] = &[];
+        let a = |s: &str| vec![s.to_owned()];
+        assert!(!fullscreen_wanted(none, Fullscreen::Auto, &env(&[])));
+        assert!(fullscreen_wanted(
+            none,
+            Fullscreen::Auto,
+            &env(&[("SteamGameId", "1")])
+        ));
+        assert!(fullscreen_wanted(none, Fullscreen::Always, &env(&[])));
+        assert!(!fullscreen_wanted(
+            none,
+            Fullscreen::Never,
+            &env(&[("SteamGameId", "1")])
+        ));
+        assert!(fullscreen_wanted(
+            &a("--fullscreen"),
+            Fullscreen::Never,
+            &env(&[])
+        ));
+        assert!(!fullscreen_wanted(
+            &a("--windowed"),
+            Fullscreen::Always,
+            &env(&[("SteamGameId", "1")])
+        ));
+    }
 }

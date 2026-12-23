@@ -73,9 +73,9 @@ pub fn dispatch(action: Action) -> bool {
     player.is_some_and(|p| p.act(action))
 }
 
-pub use jellybean::mpv::mpv_options_with;
 #[cfg(test)]
 use jellybean::mpv::mpv_options;
+pub use jellybean::mpv::mpv_options_with;
 
 /// How many times a lost connection is retried, and how long to wait between tries
 /// (`STRM-4`).

@@ -1258,3 +1258,37 @@ fn a_redirect_reaches_the_next_host_byte_for_byte_and_an_error_names_only_the_ho
     assert!(e.contains("403") && e.contains("127.0.0.1"), "{e}");
     assert!(!e.contains("sig=") && !e.contains("se="), "{e}");
 }
+
+#[test]
+fn the_gl_preview_cannot_be_taken_for_an_update() {
+    // `GL-20`: the preview is a prerelease tagged vX.Y.Z-gl.N with a Jellybean-GL asset.
+    let src = Source::local("http://127.0.0.1:5000/releases/latest".into()).unwrap();
+    let mut v = release(
+        "http://127.0.0.1:5000",
+        "v0.7.2-gl.1",
+        b"img",
+        &sha(b"img"),
+        None,
+        None,
+    );
+    assert!(parse_release(&v, &src).is_err(), "the tag is not vX.Y.Z");
+    v["prerelease"] = json!(true);
+    assert_eq!(
+        parse_release(&v, &src),
+        Ok(None),
+        "a prerelease is never an update"
+    );
+    let mut w = release(
+        "http://127.0.0.1:5000",
+        "v0.7.3",
+        b"img",
+        &sha(b"img"),
+        None,
+        None,
+    );
+    w["assets"][0]["name"] = json!("Jellybean-GL-0.7.3-x86_64.AppImage");
+    assert!(
+        parse_release(&w, &src).is_err(),
+        "the asset is not Jellybean-<version>-x86_64.AppImage"
+    );
+}

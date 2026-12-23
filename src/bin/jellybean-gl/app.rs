@@ -2,6 +2,7 @@
 //! Layout is in design px (720p, `LOOK-10`); the draw code multiplies by the UI scale.
 
 use crate::gfx::{Gfx, Rect};
+use crate::hud::Hud;
 use crate::images::{Images, Req};
 use crate::input::Action;
 use crate::nav::{self, Dir};
@@ -10,7 +11,7 @@ use crate::text::Text;
 use crate::theme::*;
 use gtk::glib;
 use jellybean::imagecache;
-use jellybean::jellyfin::{Client, Filter, Item, LibraryQuery, PlaybackRequest, Sort};
+use jellybean::jellyfin::{Client, Filter, Item, LibraryQuery, PlaybackRequest, ReportKind, Sort};
 use jellybean::perf;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -18,6 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub struct Srv {
+    pub name: String,
     pub client: Rc<Client>,
     pub address: String,
     pub token: String,
@@ -31,6 +33,8 @@ pub struct Data {
     pub resume: Option<Vec<Item>>,
     pub next_up: Option<Vec<Item>>,
     pub latest: Option<Vec<Item>>,
+    /// The first thing that went wrong loading home, as a line to show (`GL-14`).
+    pub home_error: Option<String>,
     pub lib_items: Vec<Option<Item>>,
     pub lib_total: Option<u64>,
     pub lib_requested: HashSet<u64>,
@@ -131,6 +135,7 @@ pub fn grid_step(i: usize, total: usize, cols: usize, dir: Dir) -> Option<usize>
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Screen {
     Home,
     Library,
@@ -144,6 +149,10 @@ pub struct Lib {
     pub bar: Option<usize>,
     pub card: usize,
     pub top: usize,
+    /// A list that is fetched whole (a series' episodes): no paging, no sort bar.
+    pub fixed: bool,
+    /// The screen this one was opened from, for `back`.
+    pub parent: Option<Box<Lib>>,
 }
 
 pub struct Home {
@@ -172,6 +181,32 @@ pub struct App {
     pub want_play: Option<Item>,
     pub bar_rects: Vec<Rect>,
     pub status: String,
+    /// The quit card: `Some(0)` Stay, `Some(1)` Quit (`GL-15`).
+    pub quit_card: Option<usize>,
+    pub hud: Hud,
+    pending_reports: Rc<std::cell::Cell<u32>>,
+}
+
+/// The quit card after `a` (`GL-15`): its new state, and whether the app quits.
+pub fn quit_card_step(focus: usize, a: Action) -> (Option<usize>, bool) {
+    match a {
+        Action::Move(Dir::Left) => (Some(0), false),
+        Action::Move(Dir::Right) => (Some(1), false),
+        Action::Accept if focus == 1 => (None, true),
+        Action::Accept | Action::Back => (None, false),
+        Action::Quit => (None, true),
+        _ => (Some(focus), false),
+    }
+}
+
+/// The line shown when home cannot load (`GL-14`).
+pub fn home_error_line(e: &jellybean::jellyfin::Error, who: &str) -> String {
+    match e {
+        jellybean::jellyfin::Error::Unauthorized => format!(
+            "{who} refused the saved sign-in. Sign in again with the GTK Jellybean, then start this again."
+        ),
+        e => e.describe(who),
+    }
 }
 
 fn q_labels(q: &LibraryQuery) -> [String; 3] {
@@ -241,7 +276,7 @@ pub fn fmt_time(secs: f64) -> String {
 }
 
 impl App {
-    pub fn new(srv: Srv, width: i32, height: i32) -> Self {
+    pub fn new(srv: Srv, width: i32, height: i32, renderer: String) -> Self {
         let srv = Rc::new(srv);
         let images = Images::new(srv.client.clone(), &srv.address, &srv.token);
         let app = Self {
@@ -263,6 +298,9 @@ impl App {
             want_play: None,
             bar_rects: Vec::new(),
             status: String::new(),
+            quit_card: None,
+            hud: Hud::new(renderer),
+            pending_reports: Rc::default(),
         };
         perf::mark("home_open", "");
         app.fetch_home();
@@ -288,9 +326,27 @@ impl App {
                         .client
                         .$call(&srv.address, &srv.token, &srv.user_id)
                         .await;
-                    data.borrow_mut().$field = Some(r.unwrap_or_default());
+                    let mut d = data.borrow_mut();
+                    match r {
+                        Ok(v) => d.$field = Some(v),
+                        Err(e) => {
+                            d.$field = Some(Vec::new());
+                            perf::mark("home_error", &home_error_line(&e, &srv.name));
+                            d.home_error.get_or_insert(home_error_line(&e, &srv.name));
+                        }
+                    }
                 });
             }};
+        }
+        {
+            let (srv, data) = (self.srv.clone(), self.data.clone());
+            ctx.spawn_local(async move {
+                if let Err(e) = srv.client.check_session(&srv.address, &srv.token).await {
+                    let line = home_error_line(&e, &srv.name);
+                    perf::mark("home_error", &line);
+                    data.borrow_mut().home_error.get_or_insert(line);
+                }
+            });
         }
         job!(views, views);
         job!(resume, resume);
@@ -371,7 +427,7 @@ impl App {
                 self.focus_since = Instant::now();
             }
         }
-        if let Some(lib) = &self.lib {
+        if let Some(lib) = self.lib.as_ref().filter(|l| !l.fixed) {
             let (w, h) = self.design();
             let cols = grid_cols(w);
             let vis = grid_view_rows(h);
@@ -411,24 +467,83 @@ impl App {
     }
 
     fn open_library(&mut self, view: Item) {
-        {
-            let mut d = self.data.borrow_mut();
-            d.lib_gen += 1;
-            d.lib_items.clear();
-            d.lib_total = None;
-            d.lib_requested.clear();
-        }
+        self.open_list(view, false);
+    }
+
+    /// A grid of what is inside `view`: a library or collection (paged), or, with `fixed`, a
+    /// series' or season's episodes fetched whole (`GL-16`).
+    fn open_list(&mut self, view: Item, fixed: bool) {
+        let parent = self.lib.take().map(Box::new);
+        self.reset_list();
         perf::mark("library_open", &view.name);
+        if fixed {
+            self.fetch_fixed(&view);
+        }
         self.lib = Some(Lib {
             view,
             q: LibraryQuery::default(),
             bar: None,
             card: 0,
             top: 0,
+            fixed,
+            parent,
         });
         self.screen = Screen::Library;
         self.focus_since = Instant::now();
         self.dirty = true;
+    }
+
+    fn reset_list(&mut self) {
+        let mut d = self.data.borrow_mut();
+        d.lib_gen += 1;
+        d.lib_items.clear();
+        d.lib_total = None;
+        d.lib_requested.clear();
+    }
+
+    fn fetch_fixed(&self, view: &Item) {
+        let (srv, data) = (self.srv.clone(), self.data.clone());
+        let (id, series, season) = if view.kind == "Season" {
+            (
+                view.id.clone(),
+                view.series_id.clone().unwrap_or_default(),
+                true,
+            )
+        } else {
+            (view.id.clone(), view.id.clone(), false)
+        };
+        let gen_ = data.borrow().lib_gen;
+        data.borrow_mut().lib_requested.insert(0);
+        glib::MainContext::default().spawn_local(async move {
+            let r = srv
+                .client
+                .episodes(
+                    &srv.address,
+                    &srv.token,
+                    &srv.user_id,
+                    &series,
+                    season.then_some(id.as_str()),
+                )
+                .await;
+            let mut d = data.borrow_mut();
+            if d.lib_gen != gen_ {
+                return;
+            }
+            let items = r.unwrap_or_default();
+            d.lib_total = Some(items.len() as u64);
+            d.lib_items = items.into_iter().map(Some).collect();
+            perf::mark("library_content", &d.lib_items.len().to_string());
+        });
+    }
+
+    /// What `accept` does to a title: a series or season opens its episodes, a collection its
+    /// items, anything else plays (`GL-16`).
+    fn open_item(&mut self, item: Item) {
+        match item.kind.as_str() {
+            "Series" | "Season" => self.open_list(item, true),
+            _ if item.is_folder => self.open_list(item, false),
+            _ => self.start_play(item),
+        }
     }
 
     fn reload_library(&mut self) {
@@ -502,6 +617,10 @@ impl App {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        if self.screen == Screen::Home && self.act_overlay(a) {
+            perf::mark("focus", &self.focus_desc());
+            return;
+        }
         match self.screen {
             Screen::Player => {
                 if let Some(p) = &mut self.player
@@ -516,8 +635,43 @@ impl App {
         perf::mark("focus", &self.focus_desc());
     }
 
+    /// The quit card and the error panel take the keys first (`GL-14`, `GL-15`). True when they did.
+    fn act_overlay(&mut self, a: Action) -> bool {
+        if let Some(i) = self.quit_card {
+            let (card, quit) = quit_card_step(i, a);
+            self.quit_card = card;
+            self.quit |= quit;
+            return true;
+        }
+        if self.data.borrow().home_error.is_some() {
+            match a {
+                Action::Accept => self.retry_home(),
+                Action::Back | Action::Quit => self.quit = true,
+                _ => {}
+            }
+            return true;
+        }
+        false
+    }
+
+    fn retry_home(&mut self) {
+        {
+            let mut d = self.data.borrow_mut();
+            d.home_error = None;
+            d.views = None;
+            d.resume = None;
+            d.next_up = None;
+            d.latest = None;
+        }
+        self.home = None;
+        self.fetch_home();
+    }
+
     /// Where the focus is, for the perf log and the scripts that read it.
     fn focus_desc(&self) -> String {
+        if let Some(i) = self.quit_card {
+            return format!("quit card {i}");
+        }
         match self.screen {
             Screen::Home => self
                 .home
@@ -564,10 +718,11 @@ impl App {
                 if in_libs {
                     self.open_library(item);
                 } else {
-                    self.start_play(item);
+                    self.open_item(item);
                 }
             }
-            Action::Back | Action::Quit => self.quit = true,
+            Action::Back => self.quit_card = Some(0),
+            Action::Quit => self.quit = true,
             _ => {}
         }
     }
@@ -631,16 +786,23 @@ impl App {
                     self.reload_library();
                 }
                 None => {
-                    if let Some(item) = self.focused_item()
-                        && !item.is_folder
-                    {
-                        self.start_play(item);
+                    if let Some(item) = self.focused_item() {
+                        self.open_item(item);
                     }
                 }
             },
             Action::Back => {
-                self.screen = Screen::Home;
-                self.lib = None;
+                let parent = lib.parent.take();
+                match parent {
+                    Some(p) => {
+                        self.lib = Some(*p);
+                        self.reset_list();
+                    }
+                    None => {
+                        self.screen = Screen::Home;
+                        self.lib = None;
+                    }
+                }
                 self.focus_since = Instant::now();
             }
             Action::Next | Action::Previous => {
@@ -720,6 +882,9 @@ impl App {
 
     pub fn close_player(&mut self) {
         if let Some(mut p) = self.player.take() {
+            if let Some(r) = p.stopped_report() {
+                self.spawn_report(ReportKind::Stopped, r);
+            }
             p.close();
         }
         self.screen = if self.lib.is_some() {
@@ -729,6 +894,34 @@ impl App {
         };
         self.focus_since = Instant::now();
         self.dirty = true;
+    }
+
+    fn spawn_report(&self, kind: ReportKind, report: jellybean::jellyfin::Report) {
+        let (srv, pending) = (self.srv.clone(), self.pending_reports.clone());
+        pending.set(pending.get() + 1);
+        glib::MainContext::default().spawn_local(async move {
+            let _ = srv
+                .client
+                .report(&srv.address, &srv.token, kind, &report)
+                .await;
+            pending.set(pending.get() - 1);
+        });
+    }
+
+    /// Tells the server how playback is going (`GL-17`).
+    pub fn tick_player(&mut self) {
+        let due = self
+            .player
+            .as_mut()
+            .map(Player::due_reports)
+            .unwrap_or_default();
+        for (kind, r) in due {
+            self.spawn_report(kind, r);
+        }
+    }
+
+    pub fn reports_pending(&self) -> u32 {
+        self.pending_reports.get()
     }
 
     pub fn animating(&self) -> bool {
@@ -763,9 +956,11 @@ impl App {
             Screen::Player => {
                 if let Some(p) = &mut self.player {
                     p.draw(gfx, text, s, w, h, self.width, self.height);
+                    self.hud.hwdec.clone_from(&p.hwdec);
                 }
             }
         }
+        self.hud.draw(gfx, text, s, (self.width, self.height));
     }
 
     fn poster_req(&self, item: &Item, base: f32, kind: Kind) -> Option<Req> {
@@ -937,6 +1132,101 @@ impl App {
     }
 
     fn draw_home(&mut self, g: &mut Gfx, t: &mut Text, s: f32, w: f32, h: f32) {
+        let error = self.data.borrow().home_error.clone();
+        if let Some(e) = error {
+            let detail = format!("{e}\n\nBack quits.");
+            Self::panel(g, t, s, w, h, "Can't load home", &detail, &["Try again"], 0);
+            return;
+        }
+        self.draw_rows(g, t, s, w, h);
+        if let Some(i) = self.quit_card {
+            Self::panel(
+                g,
+                t,
+                s,
+                w,
+                h,
+                "Quit Jellybean?",
+                "Back goes on, Select picks.",
+                &["Stay", "Quit"],
+                i,
+            );
+        }
+    }
+
+    /// A dimmed screen with a card: a title, a line, and buttons, one focused (`GL-14`, `GL-15`).
+    #[allow(clippy::too_many_arguments)]
+    fn panel(
+        g: &mut Gfx,
+        t: &mut Text,
+        s: f32,
+        w: f32,
+        h: f32,
+        title: &str,
+        detail: &str,
+        buttons: &[&str],
+        focus: usize,
+    ) {
+        g.rrect(
+            Rect::new(0.0, 0.0, w * s, h * s),
+            0.0,
+            alpha(BASE, 0.85),
+            None,
+        );
+        let (cw, pad) = (700.0, 40.0);
+        let head = t.shape(title, HEADING * s, 800, Some((cw - 2.0 * pad) * s), 1);
+        let body = t.shape(detail, BODY * s, 400, Some((cw - 2.0 * pad) * s), 4);
+        let btn_h = 64.0;
+        let ch = pad + HEADING * 1.25 + 16.0 + body.height / s + 32.0 + btn_h + pad;
+        let card = Rect::new((w - cw) / 2.0 * s, (h - ch) / 2.0 * s, cw * s, ch * s);
+        g.rrect(card, 24.0 * s, MANTLE, None);
+        let x = card.x + pad * s;
+        let mut y = card.y + pad * s;
+        t.draw(g, &head, x, y, TEXT);
+        y += (HEADING * 1.25 + 16.0) * s;
+        t.draw(g, &body, x, y, SUBTEXT0);
+        y += body.height + 32.0 * s;
+        let mut bx = x;
+        for (i, label) in buttons.iter().enumerate() {
+            let sh = t.shape(label, BODY * s, 700, None, 1);
+            let r = Rect::new(bx, y, sh.width + 80.0 * s, btn_h * s);
+            let primary = i == 0;
+            let fill = if primary {
+                MAUVE
+            } else if i == focus {
+                SURFACE1
+            } else {
+                SURFACE0
+            };
+            if i == focus {
+                g.glow(
+                    r.inflate(OUTLINE_GAP * s),
+                    16.0 * s,
+                    GLOW * s,
+                    alpha(MAUVE, 0.5),
+                );
+            }
+            g.rrect(r, 16.0 * s, fill, None);
+            t.draw(
+                g,
+                &sh,
+                r.cx() - sh.width / 2.0,
+                r.cy() - sh.height / 2.0,
+                if primary { BASE } else { TEXT },
+            );
+            if i == focus {
+                g.rrect(
+                    r.inflate((OUTLINE_GAP + OUTLINE) * s),
+                    (16.0 + OUTLINE_GAP + OUTLINE) * s,
+                    [0.0; 4],
+                    Some((OUTLINE * s, MAUVE)),
+                );
+            }
+            bx += r.w + 16.0 * s;
+        }
+    }
+
+    fn draw_rows(&mut self, g: &mut Gfx, t: &mut Text, s: f32, w: f32, h: f32) {
         self.hero(g, t, s, w);
         let Some(home) = &self.home else {
             let sh = t.shape("Loading", BODY * s, 700, None, 1);
@@ -1017,8 +1307,9 @@ impl App {
             TEXT,
         );
         let labels = q_labels(&q);
+        let fixed = self.lib.as_ref().is_some_and(|l| l.fixed);
         let mut widths = Vec::new();
-        for l in &labels {
+        for l in labels.iter().filter(|_| !fixed) {
             widths.push(t.shape(l, BODY * s, 700, None, 1).width / s + 56.0);
         }
         let gap = 12.0;
@@ -1093,6 +1384,15 @@ impl App {
         g.pop_clip();
         // The bar sits above the grid in the scene and the ring above it (`GL-10`).
         let mut ringed = None;
+        if let Some(r) = bar.and_then(|i| self.bar_rects.get(i)) {
+            let p = Rect::new(r.x * s, r.y * s, r.w * s, r.h * s);
+            g.glow(
+                p.inflate(OUTLINE_GAP * s),
+                16.0 * s,
+                GLOW * s,
+                alpha(MAUVE, 0.45),
+            );
+        }
         for (i, r) in self.bar_rects.clone().iter().enumerate() {
             let p = Rect::new(r.x * s, r.y * s, r.w * s, r.h * s);
             let on = bar == Some(i);
@@ -1104,12 +1404,6 @@ impl App {
             }
         }
         if let Some(p) = ringed {
-            g.glow(
-                p.inflate(OUTLINE_GAP * s),
-                16.0 * s,
-                GLOW * s,
-                alpha(MAUVE, 0.45),
-            );
             g.rrect(
                 p.inflate((OUTLINE_GAP + OUTLINE) * s),
                 (16.0 + OUTLINE_GAP + OUTLINE) * s,
@@ -1189,6 +1483,37 @@ mod tests {
     }
 
     #[test]
+    fn the_quit_card_stays_quits_and_closes() {
+        assert_eq!(
+            quit_card_step(0, Action::Move(Dir::Right)),
+            (Some(1), false)
+        );
+        assert_eq!(quit_card_step(1, Action::Move(Dir::Left)), (Some(0), false));
+        assert_eq!(quit_card_step(0, Action::Accept), (None, false), "Stay");
+        assert_eq!(quit_card_step(1, Action::Accept), (None, true), "Quit");
+        assert_eq!(
+            quit_card_step(1, Action::Back),
+            (None, false),
+            "back closes the card"
+        );
+        assert_eq!(quit_card_step(0, Action::Move(Dir::Down)), (Some(0), false));
+    }
+
+    #[test]
+    fn a_refused_token_says_so_and_names_the_gtk_app() {
+        use jellybean::jellyfin::Error;
+        let l = home_error_line(&Error::Unauthorized, "Fake Jelly");
+        assert!(
+            l.contains("Fake Jelly refused") && l.contains("GTK Jellybean"),
+            "{l}"
+        );
+        assert_eq!(
+            home_error_line(&Error::Unreachable, "Fake Jelly"),
+            "Can't reach Fake Jelly"
+        );
+    }
+
+    #[test]
     fn rows_have_the_heights_of_the_design() {
         assert_eq!(
             row_height(Kind::Landscape),
@@ -1206,7 +1531,7 @@ mod tests {
         // (draw_home, draw_library), after the loop over the other cards and inside the
         // same clip. This checks the source keeps that order.
         let src = include_str!("app.rs");
-        for f in ["fn draw_home", "fn draw_library"] {
+        for f in ["fn draw_rows", "fn draw_library"] {
             let body = &src[src.find(f).unwrap()..];
             let loop_end = body.find("if let Some((it,").unwrap();
             let last_card = body.rfind("self.card(g, t, s, &it").unwrap();

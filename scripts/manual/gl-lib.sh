@@ -17,7 +17,7 @@ gl_setup() { # gl_setup ITEMS LATENCY
   scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
   for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
   PORT=$(cat "$FAKE/port")
-  echo "${1:-250}" >"$FAKE/count"; echo "${2:-0}" >"$FAKE/latency"; echo "${3:-0}" >"$FAKE/poster-latency"
+  [ "${1:-250}" = none ] || echo "${1:-250}" >"$FAKE/count"; echo "${2:-0}" >"$FAKE/latency"; echo "${3:-0}" >"$FAKE/poster-latency"
   touch "$FAKE/extra-rows" "$FAKE/no-qc" "$FAKE/resume-progress"
   printf '[device]\nid=gldevice\n\n[server s1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n' \
     "$PORT" >"$T/state/jellybean/accounts.ini"
