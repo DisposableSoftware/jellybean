@@ -17,6 +17,10 @@ A controller can reach every setting and every key binding without a file or a k
 | `SET-9` | The settings screen has a `Keyboard shortcuts` row, and the home screen's `options` list has `Settings`, `Keyboard shortcuts` and `Switch server`, so a gamepad (which has no `?` key, `KEY-10`) reaches the help screen (`WIN-5`) and the server list (`ACCT-1`). The home screen's buttons are `Sign out`, `Switch server` and `Settings`, and `Update to <version>` or `Restart for <version>` when there is an update (`UPD-3`). | partial: the settings row and the home buttons are driven; the `Settings`, `Keyboard shortcuts` and `Switch server` entries of home's `options` dialog (a GTK `AlertDialog`) were not clicked, because a dialog is not reachable by the test's keys | `scripts/manual/settings.sh`, `scripts/manual/browse.sh`, `scripts/manual/unreachable.sh` |
 | `SET-10` | The settings screen follows the design brief: text of at least 20 px at 720p, rows at least 64 px tall, the `mauve` outline and glow of the focused row never clipped, every CSS rule scoped to `window.jellybean`, and the list scrolls to keep the focused row in view. | done | `theme::tests` (all rules), `scripts/manual/settings.sh` (screenshots at 1x and with the list scrolled) |
 
+## The GL build
+
+`jellybean-gl` has its own settings, help and server-list screens (`GL-40` to `GL-43`, `spec/renderer.md`) with the same rows, values and writing rules as `SET-1` to `SET-10`, `KEY-5`, `WIN-5`, `ACCT-1` to `ACCT-4` and `ACCT-20` to `ACCT-22`. Their statuses are tracked in the `GL` rows.
+
 ## Implementation notes
 
 - `src/settings.rs` builds the screen and holds the values the app reads while it runs (`settings::live()`): the player reads the bitrate and the track preferences from there, so a change applies without a restart. `config::get()` stays the values at start.
