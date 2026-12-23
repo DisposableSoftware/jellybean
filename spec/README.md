@@ -21,6 +21,7 @@ This folder is the source of truth for what Jellybean does. The code implements 
 | [streaming.md](streaming.md) | `STRM` | Start-up time, buffering, reconnecting, bitrate cap, transcodes |
 | [update.md](update.md) | `UPD` | The app updates its own AppImage |
 | [packaging.md](packaging.md) | `PKG` | AppImage, release assets, SteamOS installer, Steam artwork and layout |
+| [renderer.md](renderer.md) | `GL` | An experiment: drawing the UI with SDL3 and OpenGL instead of GTK (branch `custom-renderer`) |
 | [roadmap.md](roadmap.md) | — | The order of planned work, which `/implement` follows |
 
 Add a file with a new prefix when a feature area doesn't fit these, and list it here.
