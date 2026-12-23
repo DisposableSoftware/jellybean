@@ -187,6 +187,7 @@ pub struct App {
     /// No saved server or sign-in: nothing to load, `back` and `accept` quit (`GL-21`).
     pub blocked: bool,
     pending_reports: Rc<std::cell::Cell<u32>>,
+    pub shell: crate::screens::Shell,
 }
 
 /// The quit card after `a` (`GL-15`): its new state, and whether the app quits.
@@ -315,6 +316,7 @@ impl App {
             hud: Hud::new(renderer),
             blocked: false,
             pending_reports: Rc::default(),
+            shell: crate::screens::Shell::default(),
         }
     }
 
@@ -416,6 +418,7 @@ impl App {
 
     /// Turns what the network brought into rows once, and keeps the library paged in.
     pub fn update(&mut self) {
+        self.shell_poll();
         if self.home.is_none() {
             let d = self.data.borrow();
             if let (Some(v), Some(r), Some(n), Some(l)) =
@@ -475,6 +478,7 @@ impl App {
             glib::MainContext::default().spawn_local(async move {
                 let req = PlaybackRequest {
                     start_ticks: item.position_ticks,
+                    max_bitrate: crate::screens::settings::max_bitrate_bps(),
                     ..PlaybackRequest::default()
                 };
                 let r = srv
@@ -637,6 +641,10 @@ impl App {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        if self.shell_act(a) {
+            perf::mark("focus", &self.focus_desc());
+            return;
+        }
         if self.screen == Screen::Home && self.act_overlay(a) {
             perf::mark("focus", &self.focus_desc());
             return;
@@ -674,7 +682,7 @@ impl App {
         false
     }
 
-    fn retry_home(&mut self) {
+    pub fn retry_home(&mut self) {
         {
             let mut d = self.data.borrow_mut();
             d.home_error = None;
@@ -689,6 +697,9 @@ impl App {
 
     /// Where the focus is, for the perf log and the scripts that read it.
     fn focus_desc(&self) -> String {
+        if let Some(d) = self.shell.describe() {
+            return d;
+        }
         if let Some(i) = self.quit_card {
             return format!("quit card {i}");
         }
@@ -970,7 +981,9 @@ impl App {
             self.height,
             if video { None } else { Some(BASE) },
         );
+        let shell_drawn = self.draw_shell(gfx, text, s, w, h);
         match self.screen {
+            _ if shell_drawn => {}
             Screen::Home => self.draw_home(gfx, text, s, w, h),
             Screen::Library => self.draw_library(gfx, text, s, w, h),
             Screen::Player => {
@@ -1155,17 +1168,13 @@ impl App {
         let error = self.data.borrow().home_error.clone();
         if let Some(e) = error {
             let detail = format!("{e}\n\nBack quits.");
-            let buttons: &[&str] = if self.blocked {
-                &["Quit"]
-            } else {
-                &["Try again"]
-            };
+            let buttons = crate::screens::error_buttons(self.blocked);
             let title = if self.blocked {
                 "Can't start"
             } else {
                 "Can't load home"
             };
-            Self::panel(g, t, s, w, h, title, &detail, buttons, 0);
+            Self::panel(g, t, s, w, h, title, &detail, buttons, self.shell.err_focus);
             return;
         }
         self.draw_rows(g, t, s, w, h);
@@ -1186,7 +1195,7 @@ impl App {
 
     /// A dimmed screen with a card: a title, a line, and buttons, one focused (`GL-14`, `GL-15`).
     #[allow(clippy::too_many_arguments)]
-    fn panel(
+    pub fn panel(
         g: &mut Gfx,
         t: &mut Text,
         s: f32,

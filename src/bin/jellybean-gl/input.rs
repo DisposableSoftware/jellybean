@@ -15,6 +15,7 @@ pub enum Action {
     Back,
     Menu,
     Options,
+    Help,
     Next,
     Previous,
     PlayPause,
@@ -124,6 +125,7 @@ fn action_for(name: &str) -> Option<Action> {
         "back" => Action::Back,
         "menu" => Action::Menu,
         "options" => Action::Options,
+        "show-help" => Action::Help,
         "next" => Action::Next,
         "previous" => Action::Previous,
         "play-pause" => Action::PlayPause,
@@ -331,6 +333,18 @@ mod tests {
                 assert!(!parse(a).is_empty(), "{name}: {a}");
             }
         }
+    }
+
+    #[test]
+    fn every_binding_has_an_action_but_the_window_ones() {
+        for (name, _, _, _) in BINDINGS {
+            let gtk_only = ["new-window", "close-window"].contains(name);
+            assert_eq!(action_for(name).is_none(), gtk_only, "{name}");
+        }
+        assert_eq!(
+            map().lookup(Some(Keycode::Question), 0, Mod::NOMOD),
+            Some(Action::Help)
+        );
     }
 
     #[test]

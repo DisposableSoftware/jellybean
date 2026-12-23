@@ -6,59 +6,7 @@ use gtk::{glib, prelude::*};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-/// The groups and the bindings in each, in the order shown. Every name in `keys::BINDINGS`
-/// is in exactly one (`help::tests`).
-pub const GROUPS: &[(&str, &[&str])] = &[
-    (
-        "Navigate",
-        &["up", "down", "left", "right", "accept", "back", "options"],
-    ),
-    (
-        "Playback",
-        &[
-            "play-pause",
-            "seek-back",
-            "seek-forward",
-            "next",
-            "previous",
-        ],
-    ),
-    (
-        "App",
-        &["menu", "show-help", "new-window", "close-window", "quit"],
-    ),
-];
-
-type Group = (&'static str, Vec<(String, String)>);
-
-/// The rows of each group: the binding's description and its keys, or `unbound`.
-pub fn rows(
-    live: &[(&'static str, &'static str, Vec<String>)],
-    label: &dyn Fn(&str) -> String,
-) -> Vec<Group> {
-    GROUPS
-        .iter()
-        .map(|(group, names)| {
-            let rows = names
-                .iter()
-                .filter_map(|n| live.iter().find(|(name, _, _)| name == n))
-                .map(|(_, description, accels)| {
-                    let keys = if accels.is_empty() {
-                        "unbound".to_owned()
-                    } else {
-                        accels
-                            .iter()
-                            .map(|a| label(a))
-                            .collect::<Vec<_>>()
-                            .join("   ")
-                    };
-                    ((*description).to_owned(), keys)
-                })
-                .collect();
-            (*group, rows)
-        })
-        .collect()
-}
+use jellybean::bindings::rows;
 
 thread_local! {
     static SCROLLER: RefCell<Option<glib::WeakRef<gtk::ScrolledWindow>>> = const { RefCell::new(None) };
@@ -160,6 +108,7 @@ pub fn open(nav: &Rc<Nav>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jellybean::bindings::GROUPS;
 
     #[test]
     fn every_binding_is_in_exactly_one_group() {
