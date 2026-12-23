@@ -43,7 +43,11 @@ The flake only sees git-tracked files. Run `git add` on new files before `nix bu
 Keep this table current: one line per module, with the spec IDs it implements.
 
 ```
+src/lib.rs         the non-UI code both binaries share (accounts, bindings, config, homecache, imagecache, jellyfin, mpv, perf)
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
+src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KEY-1
+src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library, player overlay   GL-1 to GL-11
+scripts/manual/gl-*.sh  jellybean-gl checks (gl-lib.sh helpers; smoke, browse, input, focus-ring, player, perf)   GL
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31
 src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CONF KEY-2
 src/keys.rs        keys::BINDINGS, overrides, the shortcut controller, key labels   KEY

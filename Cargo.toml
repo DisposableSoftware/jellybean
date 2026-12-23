@@ -17,6 +17,17 @@ path = "src/main.rs"
 gtk = { package = "gtk4", version = "0.11", features = ["gnome_49"] }
 serde_json = "1.0.157"
 soup3 = "0.9.0"
+sdl3 = { version = "0.23", optional = true, features = ["use-pkg-config"] }
+glow = { version = "0.18", optional = true }
+cosmic-text = { version = "0.19", optional = true, default-features = false, features = ["std", "swash"] }
+
+[features]
+gl = ["dep:sdl3", "dep:glow", "dep:cosmic-text"]
+
+[[bin]]
+name = "jellybean-gl"
+path = "src/bin/jellybean-gl/main.rs"
+required-features = ["gl"]
 
 [profile.release]
 lto = true

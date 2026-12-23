@@ -410,6 +410,15 @@ impl Mpv {
             // SAFETY: EGL answers for any NUL-terminated name.
             unsafe { eglGetProcAddress(name) }
         }
+        self.create_render_with(proc_address, wl_display)
+    }
+
+    /// `create_render` with the caller's own GL loader (the SDL window's).
+    pub fn create_render_with(
+        &mut self,
+        proc_address: unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void,
+        wl_display: *mut c_void,
+    ) -> Result<(), String> {
         let mut init = OpenglInit {
             get_proc_address: proc_address,
             ctx: std::ptr::null_mut(),
@@ -463,6 +472,14 @@ impl Mpv {
                 let f: unsafe extern "C" fn(c_int, *mut c_int) = std::mem::transmute(p);
                 f(0x8CA6, &mut fbo_id);
             }
+        }
+        self.render_to(fbo_id, width, height);
+    }
+
+    /// Draws the current frame into framebuffer `fbo_id` (0 is the window).
+    pub fn render_to(&self, fbo_id: i32, width: i32, height: i32) {
+        if self.render.is_null() {
+            return;
         }
         let mut fbo = OpenglFbo {
             fbo: fbo_id,

@@ -25,6 +25,7 @@
     {
       packages = nixpkgs.lib.recursiveUpdate (forAll (pkgs: {
         default = pkgs.callPackage ./nix/package.nix { };
+        jellybean-gl = pkgs.callPackage ./nix/package.nix { withGl = true; };
       })) {
         x86_64-linux.appimage = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
           jellybeanFull = self.packages.x86_64-linux.default;
@@ -40,6 +41,7 @@
             clippy
             rustfmt
             rust-analyzer
+            sdl3
           ];
           shellHook = ''
             export GIO_EXTRA_MODULES=${pkgs.glib-networking}/lib/gio/modules

@@ -9,6 +9,9 @@
   mpv-unwrapped,
   libglvnd,
   glib-networking,
+  sdl3,
+  # The experiment (spec/renderer.md): also builds and installs jellybean-gl.
+  withGl ? false,
 }:
 let
   manifest = (lib.importTOML ../Cargo.toml).package;
@@ -25,6 +28,7 @@ rustPlatform.buildRustPackage {
       ../src
       ../data
       ../spec
+      ../tools/steam-art/fonts/InterVariable.ttf
     ];
   };
   cargoLock.lockFile = ../Cargo.lock;
@@ -40,7 +44,9 @@ rustPlatform.buildRustPackage {
     mpv-unwrapped
     libglvnd
     glib-networking
-  ];
+  ]
+  ++ lib.optional withGl sdl3;
+  buildFeatures = lib.optional withGl "gl";
 
   postInstall = ''
     install -Dm644 data/io.github.DisposableSoftware.Jellybean.desktop -t $out/share/applications
