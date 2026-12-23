@@ -75,6 +75,7 @@ scripts/manual/real-jellyfin.sh  the app against a real Jellyfin (nixpkgs) with 
 src/jellyfin/fixtures/  answers recorded from a real Jellyfin, scrubbed of tokens
 scripts/manual/search.sh  the Search card, typing, the one request, results, opening one  BRW-10
 scripts/manual/library.sh  the library bar, letter jumps, a collection, Continue Watching options, poster fallback, a failing page  BRW-11 to BRW-15 PERF-5 PERF-10
+scripts/manual/library-scroll.sh  Down through a long library, also where under two rows fit: the focus moves, the last item is reached (focus read from the perf log)  BRW-2 BRW-16 PERF-5
 scripts/manual/unreachable.sh  home from the cache with the server gone, and with no cache: Try again, Switch server, Settings  ACCT-12 ACCT-21
 scripts/manual/home-update.sh  the update button on home with a newer release (a local release server)  UPD-3
 src/screens.rs     start-up (the server in use, no picker), the screens, the way back through them, the quit card, the server list behind Switch server   ACCT-1 to ACCT-13, ACCT-19 to ACCT-22, KEY-6, LOOK-23
