@@ -30,7 +30,7 @@ Secondary text is `subtext0`, not smaller.
 
 ## Focus
 
-Instant, never animated in position. The focused card gets a solid `mauve` outline (4 px, 2 px gap), a soft `mauve` glow and a scale of 1.04. The scale eases over at most 120 ms; the outline and glow appear on the first frame. Room for all three is left inside the scrolled container, so nothing is clipped. The primary button is `mauve` filled with `base` text; focused, it takes the outline and the glow like a card.
+Instant, never animated in position. The focused card gets a solid `mauve` outline (4 px, 2 px gap), a soft `mauve` glow and a scale of 1.04. The scale eases over at most 120 ms; the outline and glow appear on the first frame. Room for all three is left inside the scrolled container, so nothing is clipped. The outline and glow are drawn on a layer above the whole screen, following the focused card, so no neighbour and no picture can cover them (`LOOK-25`). The primary button is `mauve` filled with `base` text; focused, it takes the outline and the glow like a card.
 
 ## Motion
 
