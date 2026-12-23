@@ -291,7 +291,8 @@ impl App {
     fn new_without_fetch(srv: Srv, width: i32, height: i32, renderer: String) -> Self {
         let srv = Rc::new(srv);
         let images = Images::new(srv.client.clone(), &srv.address, &srv.token);
-        let app = Self {
+
+        Self {
             srv,
             data: Rc::default(),
             home: None,
@@ -314,8 +315,7 @@ impl App {
             hud: Hud::new(renderer),
             blocked: false,
             pending_reports: Rc::default(),
-        };
-        app
+        }
     }
 
     /// An app that cannot start from the saved accounts: it shows `why` and the way back (`GL-21`).
@@ -1530,11 +1530,14 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_token_says_so_and_names_the_gtk_app() {
+    fn a_refused_token_says_so_and_the_way_back() {
         use jellybean::jellyfin::Error;
         let l = home_error_line(&Error::Unauthorized, "Fake Jelly");
         assert!(
-            l.contains("Fake Jelly refused") && l.contains("GTK Jellybean"),
+            l.contains("Fake Jelly refused")
+                && l.contains("cannot sign in")
+                && l.contains("Jellybean.AppImage.previous")
+                && l.contains("GTK release"),
             "{l}"
         );
         assert_eq!(
