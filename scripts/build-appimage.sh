@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# Builds dist/Jellybean-<version>-x86_64.AppImage with `nix build .#appimage` (PKG-3).
-# Usage: scripts/build-appimage.sh   (prints the path of the AppImage)
+# Builds dist/Jellybean-<version>-x86_64.AppImage with `nix build .#appimage` (PKG-3, PKG-17):
+# the SDL3 and OpenGL build, the file a release attaches. With --gtk it builds the GTK image
+# as dist/Jellybean-GTK-<version>-x86_64.AppImage with `nix build .#appimage-gtk`; that one is
+# never attached to a release.
+# Usage: scripts/build-appimage.sh [--gtk]   (prints the path of the AppImage)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-out=$(nix build .#appimage --no-link --print-out-paths)
+attr=appimage
+case ${1:-} in
+  "") ;;
+  --gtk) attr=appimage-gtk ;;
+  *) echo "usage: $0 [--gtk]" >&2; exit 2 ;;
+esac
+out=$(nix build ".#$attr" --no-link --print-out-paths)
 mkdir -p dist
-install -m755 "$out" "dist/$(basename "$out" | sed 's/^[^-]*-//')"
 f=dist/$(basename "$out" | sed 's/^[^-]*-//')
+rm -f -- "$f"
+install -m755 "$out" "$f"
 echo "$f"
 echo "size: $(du -h "$f" | cut -f1)" >&2

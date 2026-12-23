@@ -184,6 +184,8 @@ pub struct App {
     /// The quit card: `Some(0)` Stay, `Some(1)` Quit (`GL-15`).
     pub quit_card: Option<usize>,
     pub hud: Hud,
+    /// No saved server or sign-in: nothing to load, `back` and `accept` quit (`GL-21`).
+    pub blocked: bool,
     pending_reports: Rc<std::cell::Cell<u32>>,
 }
 
@@ -200,11 +202,14 @@ pub fn quit_card_step(focus: usize, a: Action) -> (Option<usize>, bool) {
 }
 
 /// The line shown when home cannot load (`GL-14`).
+/// What the screen says besides why, when this version cannot sign in (`GL-21`).
+pub const CANNOT_SIGN_IN: &str = "This version of Jellybean cannot sign in. To go back, in Desktop Mode rename ~/Applications/Jellybean.AppImage.previous to Jellybean.AppImage, or install the GTK release again from github.com/DisposableSoftware/jellybean/releases.";
+
 pub fn home_error_line(e: &jellybean::jellyfin::Error, who: &str) -> String {
     match e {
-        jellybean::jellyfin::Error::Unauthorized => format!(
-            "{who} refused the saved sign-in. Sign in again with the GTK Jellybean, then start this again."
-        ),
+        jellybean::jellyfin::Error::Unauthorized => {
+            format!("{who} refused the saved sign-in. {CANNOT_SIGN_IN}")
+        }
         e => e.describe(who),
     }
 }
@@ -277,6 +282,13 @@ pub fn fmt_time(secs: f64) -> String {
 
 impl App {
     pub fn new(srv: Srv, width: i32, height: i32, renderer: String) -> Self {
+        let app = Self::new_without_fetch(srv, width, height, renderer);
+        perf::mark("home_open", "");
+        app.fetch_home();
+        app
+    }
+
+    fn new_without_fetch(srv: Srv, width: i32, height: i32, renderer: String) -> Self {
         let srv = Rc::new(srv);
         let images = Images::new(srv.client.clone(), &srv.address, &srv.token);
         let app = Self {
@@ -300,10 +312,18 @@ impl App {
             status: String::new(),
             quit_card: None,
             hud: Hud::new(renderer),
+            blocked: false,
             pending_reports: Rc::default(),
         };
-        perf::mark("home_open", "");
-        app.fetch_home();
+        app
+    }
+
+    /// An app that cannot start from the saved accounts: it shows `why` and the way back (`GL-21`).
+    pub fn blocked(srv: Srv, why: String, width: i32, height: i32, renderer: String) -> Self {
+        let mut app = Self::new_without_fetch(srv, width, height, renderer);
+        app.data.borrow_mut().home_error = Some(format!("{why} {CANNOT_SIGN_IN}"));
+        app.blocked = true;
+        perf::mark("home_error", &format!("{why} {CANNOT_SIGN_IN}"));
         app
     }
 
@@ -645,8 +665,8 @@ impl App {
         }
         if self.data.borrow().home_error.is_some() {
             match a {
-                Action::Accept => self.retry_home(),
-                Action::Back | Action::Quit => self.quit = true,
+                Action::Accept if !self.blocked => self.retry_home(),
+                Action::Accept | Action::Back | Action::Quit => self.quit = true,
                 _ => {}
             }
             return true;
@@ -1135,7 +1155,17 @@ impl App {
         let error = self.data.borrow().home_error.clone();
         if let Some(e) = error {
             let detail = format!("{e}\n\nBack quits.");
-            Self::panel(g, t, s, w, h, "Can't load home", &detail, &["Try again"], 0);
+            let buttons: &[&str] = if self.blocked {
+                &["Quit"]
+            } else {
+                &["Try again"]
+            };
+            let title = if self.blocked {
+                "Can't start"
+            } else {
+                "Can't load home"
+            };
+            Self::panel(g, t, s, w, h, title, &detail, buttons, 0);
             return;
         }
         self.draw_rows(g, t, s, w, h);
@@ -1175,7 +1205,7 @@ impl App {
         );
         let (cw, pad) = (700.0, 40.0);
         let head = t.shape(title, HEADING * s, 800, Some((cw - 2.0 * pad) * s), 1);
-        let body = t.shape(detail, BODY * s, 400, Some((cw - 2.0 * pad) * s), 4);
+        let body = t.shape(detail, BODY * s, 400, Some((cw - 2.0 * pad) * s), 9);
         let btn_h = 64.0;
         let ch = pad + HEADING * 1.25 + 16.0 + body.height / s + 32.0 + btn_h + pad;
         let card = Rect::new((w - cw) / 2.0 * s, (h - ch) / 2.0 * s, cw * s, ch * s);

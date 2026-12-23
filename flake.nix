@@ -27,17 +27,18 @@
         default = pkgs.callPackage ./nix/package.nix { };
         jellybean-gl = pkgs.callPackage ./nix/package.nix { withGl = true; };
       })) {
+        # PKG-17: the release image is the SDL3 and OpenGL build; the GTK one is kept as Jellybean-GTK.
         x86_64-linux.appimage = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
-          jellybeanFull = self.packages.x86_64-linux.default;
-          mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
-          nix-appimage-src = nix-appimage;
-        };
-        x86_64-linux.appimage-gl = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
           jellybeanFull = self.packages.x86_64-linux.jellybean-gl;
           mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
           nix-appimage-src = nix-appimage;
           binary = "jellybean-gl";
-          imageName = "Jellybean-GL";
+        };
+        x86_64-linux.appimage-gtk = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/appimage.nix {
+          jellybeanFull = self.packages.x86_64-linux.default;
+          mkAppImage = nix-appimage.lib.x86_64-linux.mkAppImage;
+          nix-appimage-src = nix-appimage;
+          imageName = "Jellybean-GTK";
         };
       };
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stages the files a GitHub release attaches (PKG-7): the AppImage, the Steam art from
+# Stages the files a GitHub release attaches (PKG-7): the AppImage (the GL build, PKG-17), the Steam art from
 # data/steam/, the Steam Input layout, the app icon, install-steamos.sh pinned to this
 # version, and SHA256SUMS over all of them. Prints the staged files, one per line.
 # Usage: scripts/release-assets.sh X.Y.Z [APPIMAGE] [OUTDIR]
@@ -14,6 +14,8 @@ v=${v#v}
 img=${2:-dist/Jellybean-$v-x86_64.AppImage}
 out=${3:-dist/v$v}
 [[ -f $img ]] || { echo "no AppImage at $img: run scripts/build-appimage.sh first" >&2; exit 1; }
+# The release image is the SDL3 and OpenGL build (PKG-17): never the GTK one.
+[[ $(basename -- "$img") != Jellybean-GTK-* ]] || { echo "$img is the GTK image; a release attaches the GL build" >&2; exit 1; }
 
 rm -rf -- "$out"
 mkdir -p -- "$out"

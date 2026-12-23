@@ -2,7 +2,7 @@
 #! nix-shell -i bash -p wtype jq grim bubblewrap util-linux ffmpeg imagemagick
 # shellcheck shell=bash
 # Spec: GL-20 (and GL-11, GL-17, GL-19 through the image). Run from the repo root after
-# `nix build .#appimage-gl -o result-appimage-gl` (or with APPIMAGE=path):
+# `nix build .#appimage -o result-appimage-gl` (or with APPIMAGE=path):
 #   HEADLESS_RES=1280x720 HEADLESS_SCALE=1 scripts/manual/headless.sh scripts/manual/appimage-gl.sh
 # Runs the preview AppImage with an empty environment (bwrap --clearenv) and /nix hidden (a tmpfs over it,
 # so nothing of the host's store can be used), in a headless sway, with
@@ -35,8 +35,7 @@ LOG=$T/app.log launch "$T/cfg"
 wait_ev home_content || { cat "$T/app.log"; exit 1; }
 sleep 2
 shot "$OUT/gl-appimage-home.png"
-check "one window, the preview's app id (GL-20)" "io.github.DisposableSoftware.JellybeanGl" "$(active .class)"
-APP=io.github.DisposableSoftware.JellybeanGl
+check "one window, the app ID of the GTK build (GL-20)" "io.github.DisposableSoftware.Jellybean" "$(active .class)"
 check "the same accounts.ini was used (home loaded from the saved server)" yes "$(grep -q 'GET /UserViews' "$FAKE/log" && echo yes)"
 check "the GL renderer was named in the log" yes "$(grep -q ' gl ' "$LOGF" && echo yes)"
 gkeys -k F3; sleep 0.6; shot "$OUT/gl-appimage-hud.png"

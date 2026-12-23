@@ -4,7 +4,6 @@
 #   HEADLESS_RES=1280x720 HEADLESS_SCALE=1 nix develop -c scripts/manual/headless.sh scripts/manual/gl-smoke.sh
 # Everything lives in a private temp dir: state, config, cache and the fake server.
 . scripts/manual/lib.sh
-APP=io.github.DisposableSoftware.JellybeanGl
 BIN=${GL_BIN:-./target/release/jellybean-gl}
 [ -n "${HEADLESS:-}" ] || { echo "run under scripts/manual/headless.sh" >&2; exit 2; }
 export SDL_VIDEODRIVER=wayland

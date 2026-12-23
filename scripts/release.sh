@@ -66,7 +66,7 @@ Then pick the layout once: in Steam, open Jellybean's Controller settings, choos
 On any other x86_64 Linux, download \`Jellybean-$new-x86_64.AppImage\` from this release, check it with \`sha256sum -c --ignore-missing SHA256SUMS\`, make it executable and add it to Steam as a non-Steam game. With Nix:
 
 \`\`\`sh
-nix run github:DisposableSoftware/jellybean/v$new
+nix run github:DisposableSoftware/jellybean/v$new#jellybean-gl
 \`\`\`
 
 See the [README](https://github.com/DisposableSoftware/jellybean/blob/v$new/README.md).

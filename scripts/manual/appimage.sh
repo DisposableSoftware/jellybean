@@ -14,7 +14,7 @@ T=$(mktemp -d); FAKE=$T/fake; mkdir -p "$FAKE" "$T/home"
 trap 'cleanup; [ -n "${FPID:-}" ] && kill "$FPID" 2>/dev/null; rm -rf "$T"' EXIT
 OUT=${OUT:-$T/shots}; mkdir -p "$OUT"
 
-IMG=${APPIMAGE:-$(nix build .#appimage --no-link --print-out-paths)}
+IMG=${APPIMAGE:-$(nix build .#appimage-gtk --no-link --print-out-paths)}
 # NixOS with programs.appimage.binfmt hands every AppImage to appimage-run, which would
 # test that instead of the image's own runtime; a copy without the AppImage magic bytes
 # (offset 8) runs as the plain ELF it is.

@@ -21,7 +21,7 @@ use std::os::raw::{c_char, c_void};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-const APP_ID: &str = "io.github.DisposableSoftware.JellybeanGl";
+const APP_ID: &str = "io.github.DisposableSoftware.Jellybean";
 const ATLAS: i32 = 2048;
 
 unsafe extern "C" fn proc_address(_: *mut c_void, name: *const c_char) -> *mut c_void {
@@ -59,21 +59,39 @@ fn main() {
     }
 }
 
+type Saved = (String, String, String, String, String);
+
+/// The device id, server name, address, token and user id from the saved accounts, or the
+/// line to show when there is none (`GL-21`).
+fn saved_server() -> Result<Saved, String> {
+    let path = accounts::dir().join("accounts.ini");
+    let data =
+        std::fs::read_to_string(&path).map_err(|_| "No saved server was found.".to_owned())?;
+    let accts = accounts::Accounts::parse(&data)
+        .ok_or_else(|| "The saved servers file cannot be read.".to_owned())?;
+    let server = accts
+        .in_use()
+        .or_else(|| accts.servers.first())
+        .ok_or_else(|| "No saved server was found.".to_owned())?;
+    let session = server
+        .session
+        .clone()
+        .ok_or_else(|| format!("You are not signed in to {}.", server.name))?;
+    Ok((
+        accts.device_id.clone(),
+        server.name.clone(),
+        server.address.clone(),
+        session.token,
+        session.user_id,
+    ))
+}
+
 fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     let ctx = glib::MainContext::default();
     let _acquired = ctx.acquire().map_err(|e| e.to_string())?;
 
-    let data = std::fs::read_to_string(accounts::dir().join("accounts.ini"))
-        .map_err(|e| format!("accounts.ini: {e}"))?;
-    let accts = accounts::Accounts::parse(&data).ok_or("accounts.ini is not readable")?;
-    let server = accts
-        .in_use()
-        .or_else(|| accts.servers.first())
-        .ok_or("no server in accounts.ini")?;
-    let session = server
-        .session
-        .clone()
-        .ok_or("the server has no saved sign-in")?;
+    // What `accounts.ini` gives, or why the app cannot start from it (`GL-21`).
+    let saved = saved_server();
     perf::mark("start", "");
 
     sdl3::hint::set("SDL_APP_ID", APP_ID);
@@ -122,20 +140,34 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         )
     };
 
-    let client = Rc::new(Client::new(&accts.device_id));
     let (pw, ph) = window.size_in_pixels();
-    let mut app = App::new(
-        Srv {
-            name: server.name.clone(),
-            client,
-            address: server.address.clone(),
-            token: session.token.clone(),
-            user_id: session.user_id.clone(),
-        },
-        pw as i32,
-        ph as i32,
-        gfx.renderer(),
-    );
+    let mut app = match saved {
+        Ok((device_id, name, address, token, user_id)) => App::new(
+            Srv {
+                name,
+                client: Rc::new(Client::new(&device_id)),
+                address,
+                token,
+                user_id,
+            },
+            pw as i32,
+            ph as i32,
+            gfx.renderer(),
+        ),
+        Err(why) => App::blocked(
+            Srv {
+                name: String::new(),
+                client: Rc::new(Client::new("none")),
+                address: String::new(),
+                token: String::new(),
+                user_id: String::new(),
+            },
+            why,
+            pw as i32,
+            ph as i32,
+            gfx.renderer(),
+        ),
+    };
 
     let mut pump = sdl.event_pump().map_err(|e| e.to_string())?;
     let mut opened_pads = Vec::new();

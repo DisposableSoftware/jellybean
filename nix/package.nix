@@ -60,6 +60,6 @@ rustPlatform.buildRustPackage {
     description = "A starting point for GTK 4 apps";
     license = lib.licenses.mit;
     platforms = lib.platforms.linux;
-    mainProgram = "jellybean";
+    mainProgram = if withGl then "jellybean-gl" else "jellybean";
   };
 }
