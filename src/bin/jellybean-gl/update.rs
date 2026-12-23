@@ -10,8 +10,9 @@ use crate::theme::*;
 use gtk::glib;
 use jellybean::self_update::{self, State, Updater};
 use jellybean::{accounts, config, perf};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// What the home button says (`UPD-3`): nothing unless a release is offered or swapped in. The
 /// version is the last one seen, so a failed update still offers itself again.
@@ -56,11 +57,8 @@ pub fn screen_buttons(state: &State) -> &'static [&'static str] {
 }
 
 pub struct Update {
-    updater: Rc<Updater>,
-    state: Rc<RefCell<State>>,
-    version: Rc<RefCell<Option<String>>>,
-    changed: Rc<Cell<bool>>,
-    task: Option<glib::JoinHandle<()>>,
+    shared: Arc<Mutex<Shared>>,
+    worker: Option<glib::MainContext>,
     /// The update screen is open.
     pub open: bool,
     /// The home button has the focus.
@@ -72,39 +70,82 @@ pub struct Update {
     playing: bool,
 }
 
+/// What the worker thread tells the screen.
+struct Shared {
+    state: State,
+    version: Option<String>,
+    changed: bool,
+    restarted: Option<Result<(), String>>,
+}
+
+type Task = Option<glib::JoinHandle<()>>;
+
+thread_local! {
+    /// The updater and its running download, on the worker thread.
+    static WORKER: RefCell<Option<(Rc<Updater>, Task)>> =
+        const { RefCell::new(None) };
+}
+
+fn with_updater(f: impl FnOnce(&Rc<Updater>, &mut Task)) {
+    WORKER.with(|w| {
+        if let Some((u, task)) = w.borrow_mut().as_mut() {
+            f(u, task);
+        }
+    });
+}
+
 impl Update {
     /// For the running AppImage and the real or test-hook release source (`UPD-1`, `UPD-2`).
+    /// The updater lives on its own thread with its own glib main context: its downloads and
+    /// its libsoup session never wait for a frame, and a frame never waits for them.
     pub fn new() -> Self {
-        Self::with(Updater::new(
-            self_update::Source::real(),
-            self_update::running_appimage(),
-            accounts::dir(),
-            env!("CARGO_PKG_VERSION"),
+        let (check, shared) = (
             config::get().check_updates,
-        ))
+            Arc::new(Mutex::new(Shared {
+                state: State::Unsupported,
+                version: None,
+                changed: true,
+                restarted: None,
+            })),
+        );
+        let (tx, rx) = std::sync::mpsc::channel();
+        let sh = shared.clone();
+        let spawned = std::thread::Builder::new()
+            .name("update".into())
+            .spawn(move || {
+                let ctx = glib::MainContext::new();
+                let _ = ctx.with_thread_default(|| {
+                    let updater = Updater::new(
+                        self_update::Source::real(),
+                        self_update::running_appimage(),
+                        accounts::dir(),
+                        env!("CARGO_PKG_VERSION"),
+                        check,
+                    );
+                    let sh2 = sh.clone();
+                    updater.subscribe(move |s| {
+                        let mut g = sh2.lock().unwrap();
+                        if let State::Available(v) | State::Ready(v) = s {
+                            g.version = Some(v.clone());
+                        }
+                        g.state = s.clone();
+                        g.changed = true;
+                        true
+                    });
+                    WORKER.with(|w| *w.borrow_mut() = Some((updater, None)));
+                    let main_loop = glib::MainLoop::new(Some(&ctx), false);
+                    let _ = tx.send(ctx.clone());
+                    main_loop.run();
+                });
+            });
+        let worker = spawned.ok().and_then(|_| rx.recv().ok());
+        Self::build(shared, worker)
     }
 
-    pub fn with(updater: Rc<Updater>) -> Self {
-        let state = Rc::new(RefCell::new(updater.state()));
-        let version = Rc::new(RefCell::new(None));
-        let changed = Rc::new(Cell::new(true));
-        {
-            let (state, version, changed) = (state.clone(), version.clone(), changed.clone());
-            updater.subscribe(move |s| {
-                if let State::Available(v) | State::Ready(v) = s {
-                    *version.borrow_mut() = Some(v.clone());
-                }
-                *state.borrow_mut() = s.clone();
-                changed.set(true);
-                true
-            });
-        }
+    fn build(shared: Arc<Mutex<Shared>>, worker: Option<glib::MainContext>) -> Self {
         Self {
-            updater,
-            state,
-            version,
-            changed,
-            task: None,
+            shared,
+            worker,
             open: false,
             focus: false,
             sel: 0,
@@ -114,12 +155,21 @@ impl Update {
         }
     }
 
+    /// Runs `f` on the worker thread.
+    fn tell(&self, f: impl FnOnce(&Rc<Updater>, &mut Task) + Send + 'static) {
+        if let Some(ctx) = &self.worker {
+            ctx.invoke(move || with_updater(f));
+        }
+    }
+
     /// Housekeeping and the check at start (`UPD-2`, `UPD-6`).
     pub fn start(&self) {
-        let u = self.updater.clone();
-        glib::MainContext::default().spawn_local(async move {
-            u.tidy().await;
-            u.check(false).await;
+        self.tell(|u, _| {
+            let u = u.clone();
+            glib::MainContext::ref_thread_default().spawn_local(async move {
+                u.tidy().await;
+                u.check(false).await;
+            });
         });
     }
 
@@ -127,17 +177,30 @@ impl Update {
     pub fn sync(&mut self, playing: bool) -> bool {
         if playing != self.playing {
             self.playing = playing;
-            self.updater.set_playing(playing);
+            self.tell(move |u, _| u.set_playing(playing));
         }
-        self.changed.replace(false)
+        let mut g = self.shared.lock().unwrap();
+        match g.restarted.take() {
+            Some(Ok(())) => {
+                perf::mark("update_restart", "");
+                self.restart = true;
+            }
+            Some(Err(e)) => self.note = Some(format!("Could not restart: {e}")),
+            None => {}
+        }
+        std::mem::replace(&mut g.changed, false)
     }
 
     pub fn state(&self) -> State {
-        self.state.borrow().clone()
+        self.shared.lock().unwrap().state.clone()
+    }
+
+    fn version(&self) -> Option<String> {
+        self.shared.lock().unwrap().version.clone()
     }
 
     pub fn label(&self) -> Option<String> {
-        button_label(&self.state.borrow(), self.version.borrow().as_deref())
+        button_label(&self.state(), self.version().as_deref())
     }
 
     /// Takes the key when the screen is open or the button has the focus, or moves the focus to
@@ -177,11 +240,15 @@ impl Update {
     }
 
     fn begin(&mut self) {
-        let u = self.updater.clone();
         perf::mark("update_start", "");
-        self.task = Some(glib::MainContext::default().spawn_local(async move {
-            u.update().await;
-        }));
+        self.tell(|u, task| {
+            let u = u.clone();
+            *task = Some(
+                glib::MainContext::ref_thread_default().spawn_local(async move {
+                    u.update().await;
+                }),
+            );
+        });
     }
 
     fn act_screen(&mut self, a: Action) {
@@ -190,12 +257,19 @@ impl Update {
         match a {
             Action::Back => match state {
                 State::Downloading(..) => {
-                    if let Some(t) = self.task.take() {
-                        t.abort();
+                    let back = self.version();
+                    let to = back.map_or(State::UpToDate, State::Available);
+                    {
+                        let mut g = self.shared.lock().unwrap();
+                        g.state = to.clone();
+                        g.changed = true;
                     }
-                    let back = self.version.borrow().clone();
-                    self.updater
-                        .set(back.map_or(State::UpToDate, State::Available));
+                    self.tell(move |u, task| {
+                        if let Some(t) = task.take() {
+                            t.abort();
+                        }
+                        u.set(to);
+                    });
                     perf::mark("update_cancel", "");
                     self.open = false;
                 }
@@ -205,13 +279,13 @@ impl Update {
             Action::Move(Dir::Left) => self.sel = self.sel.saturating_sub(1),
             Action::Move(Dir::Right) => self.sel = (self.sel + 1).min(buttons.len().max(1) - 1),
             Action::Accept => match buttons.get(self.sel).copied() {
-                Some("Restart now") => match self.updater.restart() {
-                    Ok(()) => {
-                        perf::mark("update_restart", "");
-                        self.restart = true;
-                    }
-                    Err(e) => self.note = Some(format!("Could not restart: {e}")),
-                },
+                Some("Restart now") => {
+                    let sh = self.shared.clone();
+                    self.tell(move |u, _| {
+                        let r = u.restart();
+                        sh.lock().unwrap().restarted = Some(r);
+                    });
+                }
                 Some("Try again") => {
                     self.sel = 0;
                     self.begin();
@@ -336,15 +410,25 @@ mod tests {
     use super::*;
 
     fn up(state: State) -> Update {
-        let u = Updater::new(
-            self_update::Source::local("http://127.0.0.1:1/x".into()).unwrap(),
-            Some(std::env::temp_dir().join("jb-gl-update-none.AppImage")),
-            std::env::temp_dir().join("jb-gl-update-state"),
-            "0.8.0",
-            false,
+        let u = Update::build(
+            Arc::new(Mutex::new(Shared {
+                state: State::UpToDate,
+                version: None,
+                changed: false,
+                restarted: None,
+            })),
+            None,
         );
-        u.set(state);
-        Update::with(u)
+        put(&u, state);
+        u
+    }
+
+    fn put(u: &Update, state: State) {
+        let mut g = u.shared.lock().unwrap();
+        if let State::Available(v) | State::Ready(v) = &state {
+            g.version = Some(v.clone());
+        }
+        g.state = state;
     }
 
     /// `GL-24`, `UPD-3`: the button's words in each state.
@@ -441,13 +525,13 @@ mod tests {
     #[test]
     fn back_cancels_a_download_and_waits_for_the_check() {
         let mut u = up(State::Available("0.9.0".into()));
-        u.updater.set(State::Downloading(1 << 20, 10 << 20));
+        put(&u, State::Downloading(1 << 20, 10 << 20));
         u.open = true;
         assert!(u.act(Action::Back, false));
         assert!(!u.open);
         assert_eq!(u.state(), State::Available("0.9.0".into()));
 
-        u.updater.set(State::Verifying);
+        put(&u, State::Verifying);
         u.open = true;
         u.act(Action::Back, false);
         assert!(u.open, "the check and the swap are not cut off");

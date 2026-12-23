@@ -13,7 +13,7 @@ gl_setup() { # gl_setup ITEMS LATENCY
   export XDG_STATE_HOME=$T/state XDG_CACHE_HOME=$T/cache
   LOGF=$T/perf.log; export JELLYBEAN_PERF=$LOGF; : >"$LOGF"
   : >"$T/cfg/jellybean/config.ini"
-  scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
+  ${FAKE_RUNNER:-} scripts/manual/fake-jellyfin.py "$FAKE" & FPID=$!
   for _ in $(seq 50); do [ -s "$FAKE/port" ] && break; sleep 0.2; done
   PORT=$(cat "$FAKE/port")
   [ "${1:-250}" = none ] || echo "${1:-250}" >"$FAKE/count"; echo "${2:-0}" >"$FAKE/latency"; echo "${3:-0}" >"$FAKE/poster-latency"

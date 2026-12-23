@@ -21,7 +21,7 @@ fi
 ip link set lo up
 . scripts/manual/gl-lib.sh
 require_no_instance
-gl_setup 40 0 0
+FAKE_RUNNER="python3 -I" gl_setup 40 0 0
 
 VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
 IFS=. read -r MAJ MIN PAT <<<"$VERSION"
