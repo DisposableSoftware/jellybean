@@ -1,5 +1,5 @@
 #! /usr/bin/env nix-shell
-#! nix-shell -i bash -p jq grim wtype python3 util-linux iproute2 bubblewrap
+#! nix-shell -i bash -p jq grim wtype python3 util-linux iproute2 bubblewrap pkgsStatic.busybox
 # shellcheck shell=bash
 # Spec: UPD-2 to UPD-8, UPD-11, GL-23.
 # With a second argument the release offered is that file as it is (not a copy of the running
@@ -120,7 +120,10 @@ jq -n --arg tag "v$NEXT" --arg name "$NAME" --argjson size "$SIZE" --arg sha "$N
 export JELLYBEAN_RELEASES_URL=$U/api/latest
 
 if [ "${HIDE_NIX:-1}" = 1 ]; then
-  printf '#!/bin/sh\nexec bwrap --dev-bind / / --tmpfs /nix --setenv APPIMAGE_EXTRACT_AND_RUN 1 "%s" "$@"\n' "$A" >"$T/run"
+  # NixOS's /bin/sh points into /nix/store, which is hidden here, and `Restart now` starts
+  # its helper with /bin/sh: a static busybox stands in (SteamOS has a real /bin/sh).
+  cp "$(command -v busybox)" "$T/busybox"
+  printf '#!/bin/sh\nexec bwrap --dev-bind / / --tmpfs /nix --tmpfs /bin --ro-bind "%s" /bin/busybox --symlink busybox /bin/sh --setenv APPIMAGE_EXTRACT_AND_RUN 1 "%s" "$@"\n' "$T/busybox" "$A" >"$T/run"
 else
   printf '#!/bin/sh\nexec env APPIMAGE_EXTRACT_AND_RUN=1 "%s" "$@"\n' "$A" >"$T/run"
 fi
