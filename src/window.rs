@@ -134,8 +134,10 @@ pub fn add_input_actions(
                     {
                         return;
                     }
-                    if !crate::browse::library_bar_focus(direction) && !w.child_focus(direction) {
-                        crate::browse::library_grid_step(direction);
+                    if !crate::browse::library_bar_focus(direction)
+                        && !crate::browse::library_grid_step(direction)
+                    {
+                        w.child_focus(direction);
                     }
                 })
                 .build(),

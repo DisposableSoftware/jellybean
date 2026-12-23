@@ -37,7 +37,7 @@ launch "$T/cfg"; sleep 2
 for _ in $(seq 50); do grep -q "GET /UserViews" "$FAKE/log" 2>/dev/null && break; sleep 0.2; done
 sleep 2
 keys -k Down; sleep 0.4; keys -k Right; sleep 0.2; keys -k Right; sleep 0.2; keys -k Return; sleep 3   # Libraries row (Search, Movies), Shows, its grid
-keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right; keys -k Right
 shot "$OUT/series-0-library.png"
 keys -k Return; sleep 2.5                                    # the series
 shot "$OUT/series-1-seasons.png"
@@ -91,7 +91,7 @@ check "marking unwatched is a DELETE (BRW-9)" 1 "$(asked 'DELETE /UserPlayedItem
 
 # a series with one season goes straight to its episodes (BRW-8)
 keys -k Escape; sleep 1; keys -k Escape; sleep 1; keys -k Escape; sleep 1   # title, episodes, seasons: the library
-keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right; keys -k Right
+keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Right; keys -k Right; keys -k Right; keys -k Right
 keys -k Return; sleep 3
 shot "$OUT/series-11-one-season.png"
 check "a one-season series skips the seasons screen (BRW-8)" 1 "$(asked 'GET /Shows/s2/Episodes?userId=U1&fields=Overview&seasonId=sea21')"

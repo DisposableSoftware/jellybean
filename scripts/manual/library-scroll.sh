@@ -36,7 +36,27 @@ launch "$T/cfg"; sleep 4
 keys -k Down; keys -k Down; keys -k Down; keys -k Right; keys -k Return; sleep 3
 shot "$OUT/scroll-0-open.png"
 check "the library opened" yes "$([ "$(nreq)" -ge 1 ] && echo yes)"
+
+# Down N rows, then Up one row at a time: every Up must land on the item the Down passed on the
+# way (so exactly one row above), never on the sort and filter bar, until the first row; one
+# more Up then reaches the bar.
+ROWS=${ROWS:-9}
 F0=$(last_focus)
+D=("$F0")
+for i in $(seq "$ROWS"); do keys -k Down; sleep 0.4; D[i]=$(last_focus); done
+BAD=0
+for i in $(seq "$ROWS"); do
+  keys -k Up; sleep 0.45
+  want=${D[$((ROWS - i))]}
+  if [ "$(last_focus)" != "$want" ]; then BAD=$((BAD + 1)); echo "up $i: expected '$want', got '$(last_focus)'"; fi
+  [ "$i" = $((ROWS / 2)) ] && shot "$OUT/scroll-up-middle.png"
+done
+shot "$OUT/scroll-up-top.png"
+check "each of $ROWS Up presses landed one row above, on a card, not on the bar (BRW-16)" 0 "$BAD"
+check "the Ups came back to the first item (BRW-16)" "$F0" "$(last_focus)"
+sleep 0.6; keys -k Up; sleep 0.6; shot "$OUT/scroll-up-bar.png"
+keys -k Down; sleep 0.5
+check "one more Up from the first row reached the bar and Down from it returns to the first item (BRW-11)" "$F0" "$(last_focus)"
 for i in $(seq 1 12); do keys -k Down; done
 sleep 1
 shot "$OUT/scroll-1-after-12-down.png"

@@ -8,7 +8,7 @@ Connect is off when DIR/no-qc exists. A session counts as ended
 when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. DIR/long-overview gives every item a 40-paragraph overview. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
-DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; paged with
+DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; with a count, every ninth title has no poster and every eleventh a square one; paged with
 startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/boxset adds a BoxSet, box1, first in the plain library list (it holds six titles); sort, filters and name ranges work with DIR/count; POST /UserItems/<id>/UserData writes DIR/removed-<id>, which takes the item out of Continue Watching. DIR/extra-rows makes Next Up and Latest answer with titles.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
 Remote subtitles (`PLAY-14` to `PLAY-17`): RemoteSearch answers three results (flags: no-subtitle-mgmt and non-admin change /Users/Me Policy; no-provider answers an empty list, search-403 and search-fail refuse, download-fail refuses the download; slow-refresh keeps the new file out of the first PlaybackInfo after a download; save-off turns SaveSubtitlesWithMedia off in /Library/VirtualFolders). A download adds an external stream (index 5, ...) to PlaybackInfo and serves it at its DeliveryUrl.
@@ -262,7 +262,7 @@ class H(http.server.BaseHTTPRequestHandler):
                        "ProductionYear": lambda e: (e[2], e[1].lower()), "CommunityRating": lambda e: (e[3], e[1].lower())}
                 sort_by = q.get("sortBy", ["SortName"])[0].split(",")[0]
                 names.sort(key=key[sort_by], reverse=q.get("sortOrder", ["Ascending"])[0] == "Descending")
-                items = [item("t%d" % n, name, y, m) for n, name, y, m in names[start:start + limit]]
+                items = [item("t%d" % n, name, y, m, poster=(n % 9 != 4)) for n, name, y, m in names[start:start + limit]]
                 self.reply(200, {"Items": items, "TotalRecordCount": len(names), "StartIndex": start})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
@@ -299,7 +299,9 @@ class H(http.server.BaseHTTPRequestHandler):
             self.reply(200, {})
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
-            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100, *((320, 180) if "/Items/e" in p else (200, 300)))
+            tid = p.split("/")[2]
+            odd = tid.startswith("t") and tid[1:].isdigit() and int(tid[1:]) % 11 == 3
+            body = png(60 + n * 25, 70 + (n * 53) % 120, 120 + (n * 31) % 100, *((320, 180) if "/Items/e" in p else (300, 300) if odd else (200, 300)))
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(body)))

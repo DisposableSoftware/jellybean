@@ -62,15 +62,22 @@ window.jellybean button.card.tv-focus {{
   background: transparent; outline: 0px solid transparent; box-shadow: none; transform: scale(1.04);
 }}
 window.jellybean .poster, window.jellybean .thumb {{ background: @mantle; border-radius: {pr}px; }}
+window.jellybean .poster-img {{ border-radius: {pr}px; }}
+window.jellybean .poster.no-art {{ background: @surface0; }}
 window.jellybean .skeleton {{ background: alpha(@surface0, 0.55); border-radius: {pr}px; }}
 window.jellybean .poster, window.jellybean .skeleton-poster {{ min-width: {pw}px; min-height: {ph}px; }}
+window.jellybean .card-grid .poster, window.jellybean .grid-card .poster, window.jellybean .skeleton-poster {{ min-width: {gpw}px; min-height: {gph}px; }}
+window.jellybean .card-grid button.card, window.jellybean button.card.grid-card {{ margin: {gmv}px {gmh}px; }}
+window.jellybean .library-head button {{ min-height: {lbh}px; }}
+window.jellybean gridview > child {{ padding: 0; }}
+window.jellybean gridview.card-grid {{ padding: {gpv}px {room}px; }}
 window.jellybean .thumb, window.jellybean .skeleton-thumb {{ min-width: {tw}px; min-height: {th}px; }}
 window.jellybean button.card.tv-focus .poster, window.jellybean button.card.tv-focus .thumb {{
   outline: {ow}px solid @mauve; outline-offset: {oo}px; box-shadow: 0 0 {glow}px alpha(@mauve, 0.5);
 }}
 window.jellybean .skeleton-line {{ background: alpha(@surface0, 0.55); border-radius: {pb}px; min-height: {pb2}px; min-width: {sl}px; }}
 window.jellybean .letter-flash {{ font-size: {t1}px; font-weight: 800; background: alpha(@mantle, 0.85); color: @mauve; border-radius: {pr}px; padding: {cp}px {p40}px; }}
-window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @surface1; }}
+window.jellybean .poster-letter {{ font-size: {t1}px; font-weight: 800; color: @subtext0; }}
 window.jellybean .poster-check {{ background: @mauve; color: @base; border-radius: {pr}px; padding: 0 {cp}px; margin: {cp}px; font-weight: 800; }}
 window.jellybean progressbar.card-progress {{ margin: 0 {cp}px; }}
 window.jellybean progressbar.thumb-progress {{ margin: 0 {cp}px {cp}px {cp}px; }}
@@ -154,6 +161,12 @@ window.jellybean .player-picker button {{ min-width: {pw2}px; }}
         oo = p(2.0),
         pw = p(200.0),
         ph = p(300.0),
+        gpw = p(156.0),
+        gph = p(234.0),
+        gmh = p(6.0),
+        gmv = p(10.0),
+        lbh = p(48.0),
+        gpv = p(6.0),
         tw = p(288.0),
         th = p(162.0),
         pr = p(12.0),
@@ -318,5 +331,19 @@ mod tests {
         assert!(css.contains(".page-x { padding: 0 16px; }"));
         assert!(css.contains(".page-body { padding: 8px 16px; }"));
         assert!(!css.contains("hint-bar"), "LOOK-24: no bar under the page");
+    }
+
+    /// `BRW-3`: a grid poster is 156×234 with 6 px at the sides and 10 px above and below its
+    /// card, a row's poster stays 200×300, and a missing poster has its own tile colour.
+    #[test]
+    fn a_grid_card_is_smaller_than_a_row_card() {
+        let css = css(1.0);
+        assert!(css.contains("min-width: 156px; min-height: 234px"));
+        assert!(css.contains("min-width: 200px; min-height: 300px"));
+        assert!(css.contains("margin: 10px 6px"));
+        assert!(css.contains(".poster.no-art { background: @surface0; }"));
+        assert!(css.contains("gridview > child { padding: 0; }"));
+        let css2 = super::css(2.0);
+        assert!(css2.contains("min-width: 312px; min-height: 468px"));
     }
 }

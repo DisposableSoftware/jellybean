@@ -393,13 +393,20 @@ impl Ctx {
         let year = sub.map_or(year, str::to_owned);
         let picture = gtk::Picture::builder()
             .content_fit(gtk::ContentFit::Cover)
-            .css_classes([if landscape { "thumb" } else { "poster" }])
+            .css_classes(["poster-img"])
+            .overflow(gtk::Overflow::Hidden)
+            .build();
+        // The tile sets the size of the card; the picture is laid over it and never measured, so a
+        // square or wide picture cannot make its card taller or wider than the others.
+        let tile = gtk::Box::builder()
+            .css_classes([if landscape { "thumb" } else { "poster" }, "no-art"])
             .build();
         let initial = gtk::Label::builder()
             .label(letter)
             .css_classes(["poster-letter"])
             .build();
-        let overlay = gtk::Overlay::builder().child(&picture).build();
+        let overlay = gtk::Overlay::builder().child(&tile).build();
+        overlay.add_overlay(&picture);
         overlay.add_overlay(&initial);
         if item.played {
             overlay.add_overlay(
@@ -427,9 +434,10 @@ impl Ctx {
         col.append(
             &gtk::Label::builder()
                 .label(title)
-                .halign(gtk::Align::Start)
+                .halign(gtk::Align::Fill)
+                .xalign(0.0)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(if landscape { 24 } else { 14 })
+                .max_width_chars(1)
                 .css_classes(["card-title"])
                 .build(),
         );
@@ -477,6 +485,13 @@ async fn between_frames() {
 
 fn show_poster(picture: &gtk::Picture, letter: Option<&gtk::Label>, t: &gdk::Texture) {
     picture.set_paintable(Some(t));
+    if let Some(tile) = picture
+        .parent()
+        .and_downcast::<gtk::Overlay>()
+        .and_then(|o| o.child())
+    {
+        tile.remove_css_class("no-art");
+    }
     if let Some(l) = letter {
         l.set_visible(false);
     }
@@ -1641,8 +1656,67 @@ pub fn shoulder(direction: i32) {
     }
 }
 
-/// `up` from the first row of the grid goes to the bar, and `down` from the bar to the first
-/// card (`BRW-11`). True when the key was used.
+/// The grid and the focused card's cell: its position in the model, the cell and its top edge
+/// in the grid's coordinates.
+struct GridFocus {
+    grid: gtk::GridView,
+    pos: u32,
+    cell: gtk::Widget,
+    cell_y: f64,
+    columns: u32,
+}
+
+fn grid_focus() -> Option<GridFocus> {
+    let (grid, _) = BAR.with(|b| b.borrow().clone())?;
+    let grid = grid.upgrade().filter(|g| g.is_mapped())?;
+    let focus = grid
+        .root()
+        .and_downcast::<gtk::Window>()
+        .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+        .filter(|f| f.is_ancestor(&grid))?;
+    let grid_widget: &gtk::Widget = grid.upcast_ref();
+    let mut at = Some(focus);
+    let mut pos = None;
+    let mut found = None;
+    while let Some(w) = at {
+        if let Some(p) = w.widget_name().strip_prefix(CELL_NAME) {
+            pos = p.parse::<u32>().ok();
+        }
+        if w.parent().as_ref() == Some(grid_widget) {
+            let y = w
+                .compute_bounds(grid_widget)
+                .map_or(0.0, |b| f64::from(b.y()));
+            found = Some((w, y));
+            break;
+        }
+        at = w.parent();
+    }
+    let (cell, cell_y) = found?;
+    // The row of the focus may be the short last one, so the widest row on show counts.
+    let mut rows: Vec<(f64, u32)> = Vec::new();
+    let mut c = grid.first_child();
+    while let Some(w) = c {
+        if let Some(b) = w.compute_bounds(grid_widget).filter(|_| w.is_mapped()) {
+            let y = f64::from(b.y());
+            match rows.iter_mut().find(|(ry, _)| (ry - y).abs() < 2.0) {
+                Some(r) => r.1 += 1,
+                None => rows.push((y, 1)),
+            }
+        }
+        c = w.next_sibling();
+    }
+    let columns = rows.iter().map(|r| r.1).max().unwrap_or(1);
+    Some(GridFocus {
+        grid,
+        pos: pos?,
+        cell,
+        cell_y,
+        columns: columns.max(1),
+    })
+}
+
+/// `down` from the bar goes to the first card, and `up` from the first row of the library (not
+/// of the view) to the bar (`BRW-11`, `BRW-16`). True when the key was used.
 pub fn library_bar_focus(direction: gtk::DirectionType) -> bool {
     let Some((grid, bar)) = BAR.with(|b| b.borrow().clone()) else {
         return false;
@@ -1653,107 +1727,59 @@ pub fn library_bar_focus(direction: gtk::DirectionType) -> bool {
     if !grid.is_mapped() {
         return false;
     }
-    let Some(focus) = grid
-        .root()
-        .and_downcast::<gtk::Window>()
-        .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
-    else {
-        return false;
-    };
     match direction {
-        gtk::DirectionType::Up if focus.is_ancestor(&grid) => {
-            let in_top_row = focus
-                .compute_bounds(&grid)
-                .is_some_and(|b| b.y() < focus.height() as f32 * 0.5);
-            if !in_top_row {
+        gtk::DirectionType::Up => {
+            if grid_focus().is_none_or(|g| g.pos >= g.columns) {
                 return false;
             }
             bar.first_child()
                 .map(|b| screens::focus_visibly(&b))
                 .is_some()
         }
-        gtk::DirectionType::Down if focus.is_ancestor(&bar) => first_card(grid.upcast_ref())
-            .map(|c| screens::focus_visibly(&c))
-            .is_some(),
+        gtk::DirectionType::Down => {
+            let on_bar = grid
+                .root()
+                .and_downcast::<gtk::Window>()
+                .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
+                .is_some_and(|f| f.is_ancestor(&bar));
+            on_bar
+                && first_card(grid.upcast_ref())
+                    .map(|c| screens::focus_visibly(&c))
+                    .is_some()
+        }
         _ => false,
     }
 }
 
-/// `down` or `up` in the grid when ordinary focus movement found no card: the next row is not
-/// made yet, so scroll to it (`BRW-2`). True when the key was used.
+/// `down` and `up` inside the grid: the grid only makes cells for what is on show, so focus
+/// cannot be moved to a row that is out of view; scroll there instead, a whole row at a time
+/// (`BRW-16`, `BRW-17`), and focus the card once its cell exists. True when the key was used.
 pub fn library_grid_step(direction: gtk::DirectionType) -> bool {
-    let Some((Some(grid), _)) = BAR
-        .with(|b| b.borrow().clone())
-        .map(|(g, b)| (g.upgrade(), b))
-    else {
+    let down = match direction {
+        gtk::DirectionType::Down => true,
+        gtk::DirectionType::Up => false,
+        _ => return false,
+    };
+    let Some(g) = grid_focus() else {
         return false;
     };
-    let Some(focus) = grid
-        .root()
-        .and_downcast::<gtk::Window>()
-        .and_then(|w| gtk::prelude::GtkWindowExt::focus(&w))
-    else {
-        return false;
-    };
-    grid.is_mapped()
-        && focus.is_ancestor(&grid)
-        && match direction {
-            gtk::DirectionType::Down => grid_step_beyond_view(&grid, &focus, true),
-            gtk::DirectionType::Up => grid_step_beyond_view(&grid, &focus, false),
-            _ => false,
-        }
-}
-
-/// The name of a grid cell is this and its position in the model.
-const CELL_NAME: &str = "lib-cell-";
-
-/// The grid only makes cells for what is on show, so when the next row is wholly below (or
-/// above) the view there is no card for focus to move to. Scroll to the item a row away and
-/// focus its card once its cell exists (`BRW-2`, `LOOK-21`). True when the key was used.
-fn grid_step_beyond_view(grid: &gtk::GridView, focus: &gtk::Widget, down: bool) -> bool {
-    let grid_widget: &gtk::Widget = grid.upcast_ref();
-    let mut at = Some(focus.clone());
-    let mut pos = None;
-    let mut cell_y = 0.0;
-    while let Some(w) = at {
-        if let Some(p) = w.widget_name().strip_prefix(CELL_NAME) {
-            pos = p.parse::<u32>().ok();
-        }
-        if w.parent().as_ref() == Some(grid_widget) {
-            cell_y = w.compute_bounds(grid_widget).map_or(0.0, |b| b.y());
-            break;
-        }
-        at = w.parent();
-    }
-    let Some(pos) = pos else { return false };
-    let mut columns = 0u32;
-    let mut c = grid.first_child();
-    while let Some(w) = c {
-        if w.compute_bounds(grid_widget)
-            .is_some_and(|b| (b.y() - cell_y).abs() < 2.0)
-        {
-            columns += 1;
-        }
-        c = w.next_sibling();
-    }
-    let columns = columns.max(1);
-    let n = grid.model().map_or(0, |m| m.n_items());
+    let n = g.grid.model().map_or(0, |m| m.n_items());
     let target = if down {
-        if n == 0 || pos / columns >= (n - 1) / columns {
-            return false;
+        if n == 0 || g.pos / g.columns >= (n - 1) / g.columns {
+            return true;
         }
-        (pos + columns).min(n - 1)
+        (g.pos + g.columns).min(n - 1)
     } else {
-        if pos < columns {
+        if g.pos < g.columns {
             return false;
         }
-        pos - columns
+        g.pos - g.columns
     };
     crate::perf::mark("library_step", &target.to_string());
-    grid.scroll_to(target, gtk::ListScrollFlags::NONE, None);
-    let grid = grid.clone();
+    scroll_to_row(&g, target / g.columns);
+    let grid = g.grid.clone();
     let tries = Cell::new(0);
-    glib::timeout_add_local(Duration::from_millis(30), move || {
+    glib::timeout_add_local(Duration::from_millis(16), move || {
         let name = format!("{CELL_NAME}{target}");
         let mut c = grid.first_child();
         while let Some(w) = c {
@@ -1768,13 +1794,46 @@ fn grid_step_beyond_view(grid: &gtk::GridView, focus: &gtk::Widget, down: bool) 
             c = w.next_sibling();
         }
         tries.set(tries.get() + 1);
-        if tries.get() < 20 {
+        if tries.get() < 40 {
             glib::ControlFlow::Continue
         } else {
             glib::ControlFlow::Break
         }
     });
     true
+}
+
+/// The name of a grid cell is this and its position in the model.
+const CELL_NAME: &str = "lib-cell-";
+
+/// Scroll so that `row` is wholly in view and the view starts at a row: no title of the row
+/// above is left showing (`BRW-17`). Rows are stepped by the height of a cell.
+fn scroll_to_row(g: &GridFocus, row: u32) {
+    let Some(adj) = g.grid.vadjustment() else {
+        return;
+    };
+    let row_h = f64::from(g.cell.height());
+    if row_h <= 0.0 {
+        return;
+    }
+    let value = adj.value();
+    let base = g.cell_y + value - f64::from(g.pos / g.columns) * row_h;
+    let row_f = f64::from(row);
+    let first_whole = ((value - base) / row_h - 0.001).ceil().max(0.0);
+    let last_needs = (((row_f + 1.0) * row_h - adj.page_size()) / row_h)
+        .ceil()
+        .max(0.0);
+    let k = if row_f < first_whole {
+        row_f
+    } else {
+        first_whole.max(last_needs).min(row_f)
+    };
+    let to = if k <= 0.0 {
+        adj.lower()
+    } else {
+        base + k * row_h
+    };
+    adj.set_value(to);
 }
 
 fn bar_button(text: &str) -> gtk::Button {
@@ -1784,7 +1843,12 @@ fn bar_button(text: &str) -> gtk::Button {
 pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     crate::perf::mark("library_open", "");
     let content = body();
-    content.append(&heading(&lib.name, "title-2"));
+    content.set_spacing(8);
+    let head = gtk::Box::builder()
+        .spacing(24)
+        .css_classes(["library-head"])
+        .build();
+    head.append(&heading(&lib.name, "title-2"));
     let query = Rc::new(Cell::new(
         REMEMBERED.with(|r| r.borrow().get(&lib.id).copied().unwrap_or_default()),
     ));
@@ -1793,7 +1857,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     let show_btn = bar_button("");
     let bar = gtk::Box::builder()
         .spacing(16)
-        .margin_start(8)
+        .valign(gtk::Align::Center)
         .css_classes(["library-bar"])
         .build();
     for b in [&sort_btn, &order_btn, &show_btn] {
@@ -1814,7 +1878,8 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         }
     };
     sync_bar(&query.get());
-    content.append(&bar);
+    head.append(&bar);
+    content.append(&head);
     let (feedback, fb) = Feedback::new(Shape::Poster);
     content.append(&feedback);
     let more_status = status_label();
@@ -1852,7 +1917,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     probe.set_focusable(false);
     probe.set_halign(gtk::Align::Start);
     probe.set_valign(gtk::Align::Start);
-    set_card_room(&probe);
+    probe.add_css_class("grid-card");
     let card_size: Rc<Cell<(i32, i32)>> = Rc::default();
     let factory = gtk::SignalListItemFactory::new();
     factory.connect_setup(glib::clone!(
@@ -1877,7 +1942,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
         .min_columns(1)
         .max_columns(14)
         .vexpand(true)
-        .css_classes(["focus-room"])
+        .css_classes(["focus-room", "card-grid"])
         .build();
     let load_more: LoadMore = Rc::default();
     // The card is built when a cell shows an item, as the other screens build theirs, and
@@ -1901,7 +1966,7 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
             };
             let (c, it) = (ctx.clone(), item.clone());
             let card = ctx.card(&item, move || open_item(&c, &it));
-            set_card_room(&card);
+            card.add_css_class("grid-card");
             cell.set_widget_name(&format!("{CELL_NAME}{}", li.position()));
             cell.append(&card);
             let end = model.n_items();
@@ -2229,21 +2294,13 @@ pub fn library(nav: &Rc<Nav>, server: &Server, lib: &Item) {
     fetch(0);
 }
 
-/// Room around a card in the grid, for the focus outline and the gap between cards.
-fn set_card_room(card: &gtk::Button) {
-    card.set_margin_start(8);
-    card.set_margin_end(8);
-    card.set_margin_top(14);
-    card.set_margin_bottom(14);
-}
-
 /// GTK makes 32 rows of `max_columns` cards for a grid, so a grid that shows 5 columns gets a
 /// few more than that, not 14.
 fn columns_that_fit(window_width: i32, card_width: i32) -> u32 {
     if window_width <= 0 || card_width <= 0 {
         return 14;
     }
-    let fit = (window_width - 2 * 32) / (card_width + 16);
+    let fit = (window_width - 2 * 32) / card_width;
     (fit.max(1) as u32 + 2).min(14)
 }
 
@@ -2325,10 +2382,10 @@ fn card_grid() -> gtk::FlowBox {
         .homogeneous(true)
         .min_children_per_line(1)
         .max_children_per_line(14)
-        .row_spacing(20)
-        .column_spacing(16)
+        .row_spacing(0)
+        .column_spacing(0)
         .valign(gtk::Align::Start)
-        .css_classes(["focus-room"])
+        .css_classes(["focus-room", "card-grid"])
         .build()
 }
 
@@ -2414,6 +2471,7 @@ fn list_screen(
                             } else {
                                 let grid = card_grid();
                                 for (i, c) in cards.iter().enumerate() {
+                                    c.set_halign(gtk::Align::Start);
                                     grid.append(c);
                                     if let Some(child) = grid.child_at_index(i as i32) {
                                         child.set_focusable(false);
@@ -2582,6 +2640,7 @@ pub fn search(nav: &Rc<Nav>, server: &Server) {
                                     .then(|| it.series_name.clone());
                                 let card =
                                     ctx.card_with(it, sub.as_deref(), move || open_item(&c, &it2));
+                                card.set_halign(gtk::Align::Start);
                                 grid.append(&card);
                                 if let Some(child) = grid.child_at_index(i as i32) {
                                     child.set_focusable(false);
