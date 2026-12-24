@@ -21,6 +21,23 @@ use std::time::{Duration, Instant};
 
 const RED: Color = hex(0xf38ba8, 1.0);
 const BACKDROP_H: f32 = 520.0;
+/// The extra scrim under the text column of a title page (`GL-110`): this much of `base`, flat
+/// from the left edge to the end of the text column, then faded out over `TEXT_SCRIM_FADE`.
+const TEXT_SCRIM: f32 = 0.75;
+const TEXT_SCRIM_FADE: f32 = 120.0;
+
+/// How dark the backdrop is at `x` (logical px) of a page `w` wide, with the text column ending
+/// at `col_end`: the left-to-right gradient (0.94 down to 0.2) and the text scrim stacked.
+#[cfg(test)]
+fn backdrop_dark_at(x: f32, w: f32, col_end: f32) -> f32 {
+    let base = 0.94 + (0.2 - 0.94) * (x / w).clamp(0.0, 1.0);
+    let extra = if x <= col_end {
+        TEXT_SCRIM
+    } else {
+        TEXT_SCRIM * (1.0 - ((x - col_end) / TEXT_SCRIM_FADE).clamp(0.0, 1.0))
+    };
+    1.0 - (1.0 - base) * (1.0 - extra)
+}
 const BUTTON_H: f32 = 56.0;
 const RESUME_MIN_SECONDS: f64 = 10.0;
 /// The cast row (`GL-101`), design px.
@@ -988,6 +1005,21 @@ impl App {
                 g.image(area, 0.0, got.tex, got.size, 1.0);
             }
             g.gradient(area, 0.0, false, alpha(BASE, 0.94), alpha(BASE, 0.2));
+            let col_end = (lay.x0 + lay.tw) * s;
+            g.gradient(
+                Rect::new(0.0, 0.0, col_end, area.h),
+                0.0,
+                false,
+                alpha(BASE, TEXT_SCRIM),
+                alpha(BASE, TEXT_SCRIM),
+            );
+            g.gradient(
+                Rect::new(col_end, 0.0, TEXT_SCRIM_FADE * s, area.h),
+                0.0,
+                false,
+                alpha(BASE, TEXT_SCRIM),
+                alpha(BASE, 0.0),
+            );
             g.gradient(
                 Rect::new(0.0, area.h * 0.35, area.w, area.h * 0.65 + 1.0),
                 0.0,
@@ -1410,6 +1442,21 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_scrim_covers_the_text_column() {
+        // GL-110: under the text, whatever the picture, the backdrop is at least 80 % dark.
+        for (x0, tw) in [(48.0_f32, 700.0_f32), (48.0, 1100.0), (96.0, 560.0)] {
+            let end = x0 + tw;
+            for i in 0..=20 {
+                let x = end * (i as f32) / 20.0;
+                let d = backdrop_dark_at(x, 1280.0, end);
+                assert!(d >= 0.8, "x {x} of {end}: {d}");
+            }
+        }
+        // and it fades out past the column
+        assert!(backdrop_dark_at(900.0, 1280.0, 700.0) < backdrop_dark_at(700.0, 1280.0, 700.0));
+    }
+
     use super::*;
 
     fn movie() -> Item {
