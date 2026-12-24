@@ -24,6 +24,7 @@
     <binary>jellybean</binary>
   </provides>
   <releases>
+    <release version="0.10.0" date="2026-12-23"/>
     <release version="0.9.1" date="2026-12-23"/>
     <release version="0.9.0" date="2026-12-23"/>
     <release version="0.8.1" date="2026-12-23"/>
