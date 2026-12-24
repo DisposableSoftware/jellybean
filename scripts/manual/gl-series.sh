@@ -15,7 +15,7 @@ ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sin
 focus() { awk '$2=="focus"{$1="";$2="";print}' "$LOGF" | tail -1 | sed 's/^ *//'; }
 LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
 wait_ev home_content; sleep 1.5
-gkeys -k Down -k Down -k Down -k Return; wait_ev library_content; sleep 1
+gkeys -k Down -k Down -k Down -k Right -k Return; wait_ev library_content; sleep 1
 shot "$OUT/gl-series-library.png"
 check "the first item is the collection" "library card 0 top 0" "$(focus)"
 gkeys -k Return; sleep 1.5
@@ -50,7 +50,7 @@ check "back from the episodes returns to the series page (GL-42)" "title season 
 gkeys -k Escape; sleep 0.8
 check "back from the series page returns to the library" "library card 19 top 1" "$(focus)"
 gkeys -k Escape; sleep 0.8
-check "back from the library returns to home" "home 3 0" "$(focus)"
+check "back from the library returns to home" "home 3 1" "$(focus)"
 gkeys -k Escape; sleep 0.5
 check "back on home opens the quit card (GL-15)" "quit card 0" "$(focus)"
 gkeys -k Right; check "right picks Quit" "quit card 1" "$(focus)"

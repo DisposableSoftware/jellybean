@@ -11,7 +11,9 @@ use crate::text::Text;
 use crate::theme::*;
 use gtk::glib;
 use jellybean::imagecache;
-use jellybean::jellyfin::{Client, Filter, Item, LibraryQuery, PlaybackRequest, ReportKind, Sort};
+use jellybean::jellyfin::{
+    Client, Error, Filter, Item, LibraryQuery, PlaybackRequest, ReportKind, Sort,
+};
 use jellybean::perf;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -40,6 +42,8 @@ pub struct Data {
     pub lib_requested: HashSet<u64>,
     pub lib_gen: u32,
     pub play: Option<Result<jellybean::jellyfin::PlayInfo, String>>,
+    /// A `401`: the token is dropped and sign-in opens (`GL-55`).
+    pub session_ended: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -189,8 +193,9 @@ pub struct App {
     /// The quit card: `Some(0)` Stay, `Some(1)` Quit (`GL-15`).
     pub quit_card: Option<usize>,
     pub hud: Hud,
-    /// No saved server or sign-in: nothing to load, `back` and `accept` quit (`GL-21`).
-    pub blocked: bool,
+    /// A screen on top of home that takes text: search, add server, sign-in (`GL-50` to `GL-55`).
+    pub page: Option<Box<dyn crate::screens::Page>>,
+    pub shared: Option<Rc<crate::screens::Shared>>,
     pub pending_reports: Rc<std::cell::Cell<u32>>,
     pub upd: crate::update::Update,
 }
@@ -208,15 +213,17 @@ pub fn quit_card_step(focus: usize, a: Action) -> (Option<usize>, bool) {
 }
 
 /// The line shown when home cannot load (`GL-14`).
-/// What the screen says besides why, when this version cannot sign in (`GL-21`).
-pub const CANNOT_SIGN_IN: &str = "This version of Jellybean cannot sign in. To go back, in Desktop Mode rename ~/Applications/Jellybean.AppImage.previous to Jellybean.AppImage, or install the GTK release again from github.com/DisposableSoftware/jellybean/releases.";
-
 pub fn home_error_line(e: &jellybean::jellyfin::Error, who: &str) -> String {
-    match e {
-        jellybean::jellyfin::Error::Unauthorized => {
-            format!("{who} refused the saved sign-in. {CANNOT_SIGN_IN}")
-        }
-        e => e.describe(who),
+    e.describe(who)
+}
+
+/// The first card of the Libraries row (`GL-52`).
+fn search_card() -> Item {
+    Item {
+        id: "search".into(),
+        name: "Search".into(),
+        kind: "Search".into(),
+        ..Item::default()
     }
 }
 
@@ -322,19 +329,33 @@ impl App {
             status: String::new(),
             quit_card: None,
             hud: Hud::new(renderer),
-            blocked: false,
+            page: None,
+            shared: None,
             pending_reports: Rc::default(),
             upd: crate::update::Update::new(),
         }
     }
 
-    /// An app that cannot start from the saved accounts: it shows `why` and the way back (`GL-21`).
-    pub fn blocked(srv: Srv, why: String, width: i32, height: i32, renderer: String) -> Self {
+    /// An app that starts on a page, with no home to load: add server or sign-in (`GL-55`).
+    pub fn first_page(
+        srv: Srv,
+        page: Box<dyn crate::screens::Page>,
+        width: i32,
+        height: i32,
+        renderer: String,
+    ) -> Self {
         let mut app = Self::new_without_fetch(srv, width, height, renderer);
-        app.data.borrow_mut().home_error = Some(format!("{why} {CANNOT_SIGN_IN}"));
-        app.blocked = true;
-        perf::mark("home_error", &format!("{why} {CANNOT_SIGN_IN}"));
+        perf::mark("page", &page.desc());
+        app.page = Some(page);
         app
+    }
+
+    /// Home for a server that was just signed in to; the page and the old home are gone.
+    pub fn restart(&mut self, srv: Srv) {
+        let mut fresh = App::new(srv, self.width, self.height, String::new());
+        std::mem::swap(&mut fresh.hud, &mut self.hud);
+        fresh.shared = self.shared.take();
+        *self = fresh;
     }
 
     pub fn scale(&self) -> f32 {
@@ -359,6 +380,10 @@ impl App {
                     let mut d = data.borrow_mut();
                     match r {
                         Ok(v) => d.$field = Some(v),
+                        Err(Error::Unauthorized) => {
+                            d.$field = Some(Vec::new());
+                            d.session_ended = true;
+                        }
                         Err(e) => {
                             d.$field = Some(Vec::new());
                             perf::mark("home_error", &home_error_line(&e, &srv.name));
@@ -371,10 +396,14 @@ impl App {
         {
             let (srv, data) = (self.srv.clone(), self.data.clone());
             ctx.spawn_local(async move {
-                if let Err(e) = srv.client.check_session(&srv.address, &srv.token).await {
-                    let line = home_error_line(&e, &srv.name);
-                    perf::mark("home_error", &line);
-                    data.borrow_mut().home_error.get_or_insert(line);
+                match srv.client.check_session(&srv.address, &srv.token).await {
+                    Ok(()) => {}
+                    Err(Error::Unauthorized) => data.borrow_mut().session_ended = true,
+                    Err(e) => {
+                        let line = home_error_line(&e, &srv.name);
+                        perf::mark("home_error", &line);
+                        data.borrow_mut().home_error.get_or_insert(line);
+                    }
                 }
             });
         }
@@ -426,6 +455,10 @@ impl App {
 
     /// Turns what the network brought into rows once, and keeps the library paged in.
     pub fn update(&mut self) {
+        if std::mem::take(&mut self.data.borrow_mut().session_ended) {
+            crate::screens::session_ended(self);
+        }
+        self.page_update();
         if self.upd.sync(self.screen == Screen::Player) {
             self.dirty = true;
         }
@@ -437,11 +470,13 @@ impl App {
                 (&d.views, &d.resume, &d.next_up, &d.latest)
             {
                 let mut rows = Vec::new();
+                let mut libs = v.clone();
+                libs.insert(0, search_card());
                 for (title, kind, items) in [
                     ("Continue Watching", Kind::Landscape, r),
                     ("Next Up", Kind::Landscape, n),
                     ("Recently Added", Kind::Poster, l),
-                    ("Libraries", Kind::Poster, v),
+                    ("Libraries", Kind::Poster, &libs),
                 ] {
                     if !items.is_empty() {
                         rows.push(Row {
@@ -572,7 +607,7 @@ impl App {
 
     /// What `accept` does to a title: a series or season opens its episodes, a collection its
     /// items, anything else plays (`GL-16`).
-    fn open_item(&mut self, item: Item) {
+    pub(crate) fn open_item(&mut self, item: Item) {
         match item.kind.as_str() {
             "Season" => self.open_list(item, true),
             _ if item.is_folder && item.kind != "Series" => self.open_list(item, false),
@@ -651,6 +686,10 @@ impl App {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        if self.page_act(a) {
+            perf::mark("focus", &self.focus_desc());
+            return;
+        }
         if self.screen == Screen::Home
             && self.quit_card.is_none()
             && self.data.borrow().home_error.is_none()
@@ -689,8 +728,8 @@ impl App {
         }
         if self.data.borrow().home_error.is_some() {
             match a {
-                Action::Accept if !self.blocked => self.retry_home(),
-                Action::Accept | Action::Back | Action::Quit => self.quit = true,
+                Action::Accept => self.retry_home(),
+                Action::Back | Action::Quit => self.quit = true,
                 _ => {}
             }
             return true;
@@ -713,6 +752,9 @@ impl App {
 
     /// Where the focus is, for the perf log and the scripts that read it.
     fn focus_desc(&self) -> String {
+        if self.page_active() && self.quit_card.is_none() {
+            return self.page_desc();
+        }
         if let Some(i) = self.quit_card {
             return format!("quit card {i}");
         }
@@ -760,7 +802,10 @@ impl App {
                     .home
                     .as_ref()
                     .is_some_and(|h| h.rows[h.row].title == "Libraries");
-                if in_libs {
+                if item.kind == "Search" {
+                    self.page = Some(Box::new(crate::screens::search::Search::new()));
+                    self.focus_since = Instant::now();
+                } else if in_libs {
                     self.open_library(item);
                 } else {
                     self.open_item(item);
@@ -917,7 +962,9 @@ impl App {
         };
         h.row = r;
         h.col = 0;
-        let item = h.rows[r].items[0].clone();
+        let Some(item) = h.rows[r].items.iter().find(|i| i.kind != "Search").cloned() else {
+            return false;
+        };
         self.open_library(item);
         true
     }
@@ -984,6 +1031,7 @@ impl App {
             || self.hero_since.elapsed() < Duration::from_millis(170)
             || self.images.busy()
             || matches!(self.screen, Screen::Player)
+            || self.page_animating()
     }
 
     pub fn focus_scale(&self) -> f32 {
@@ -1006,6 +1054,7 @@ impl App {
             if video { None } else { Some(BASE) },
         );
         match self.screen {
+            Screen::Home if self.page_active() => self.page_draw(gfx, text, s, w, h),
             Screen::Home => self.draw_home(gfx, text, s, w, h),
             Screen::Library => self.draw_library(gfx, text, s, w, h),
             Screen::Title => self.draw_title(gfx, text, s, w, h),
@@ -1191,16 +1240,8 @@ impl App {
         let error = self.data.borrow().home_error.clone();
         if let Some(e) = error {
             let detail = format!("{e}\n\nBack quits.");
-            let buttons: &[&str] = if self.blocked {
-                &["Quit"]
-            } else {
-                &["Try again"]
-            };
-            let title = if self.blocked {
-                "Can't start"
-            } else {
-                "Can't load home"
-            };
+            let buttons: &[&str] = &["Try again"];
+            let title = "Can't load home";
             Self::panel(g, t, s, w, h, title, &detail, buttons, 0);
             return;
         }
@@ -1224,7 +1265,7 @@ impl App {
 
     /// A dimmed screen with a card: a title, a line, and buttons, one focused (`GL-14`, `GL-15`).
     #[allow(clippy::too_many_arguments)]
-    fn panel(
+    pub(crate) fn panel(
         g: &mut Gfx,
         t: &mut Text,
         s: f32,
@@ -1568,15 +1609,11 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_token_says_so_and_the_way_back() {
+    fn home_errors_are_named_and_a_refused_token_is_the_ended_session() {
         use jellybean::jellyfin::Error;
-        let l = home_error_line(&Error::Unauthorized, "Fake Jelly");
-        assert!(
-            l.contains("Fake Jelly refused")
-                && l.contains("cannot sign in")
-                && l.contains("Jellybean.AppImage.previous")
-                && l.contains("GTK release"),
-            "{l}"
+        assert_eq!(
+            home_error_line(&Error::Unauthorized, "Fake Jelly"),
+            "Your session ended. Sign in again."
         );
         assert_eq!(
             home_error_line(&Error::Unreachable, "Fake Jelly"),

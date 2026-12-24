@@ -43,12 +43,15 @@ The flake only sees git-tracked files. Run `git add` on new files before `nix bu
 Keep this table current: one line per module, with the spec IDs it implements.
 
 ```
-src/lib.rs         the non-UI code both binaries share (accounts, bindings, config, homecache, imagecache, jellyfin, mpv, perf)
+src/lib.rs         the non-UI code both binaries share (accounts, address, bindings, discovery, config, homecache, imagecache, jellyfin, mpv, perf)
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
 src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KEY-1
 src/bin/jellybean-gl/update.rs  the GL app's self-update: updater thread, home button, update screen   GL-24 UPD-12
 scripts/manual/gl-update.sh  the GL AppImage updates itself from a fake release server under bwrap   GL-24
 src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages, option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45
+src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
+src/bin/jellybean-gl/screens/  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55
+scripts/manual/gl-text.sh gl-signin.sh  typing with wtype, search, add server, Quick Connect, password, ended session   GL-50 to GL-55
 docs/release-0.8.0.md  the release notes of 0.8.0 (the GL build ships): what works, what is missing, how to go back, what to report   GL-20 to GL-23
 scripts/manual/gl-*.sh  jellybean-gl checks (gl-lib.sh helpers; smoke, browse, series, errors, input, focus-ring, player, perf; appimage-gl.sh runs the image with /nix hidden)   GL
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31

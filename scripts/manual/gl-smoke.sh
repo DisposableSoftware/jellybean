@@ -15,7 +15,7 @@ sleep 2
 shot "$OUT/gl-home.png"
 check "one window of the right class (GL-1)" 1 "$(win_count)"
 echo "size: $(size)"
-gkeys -k Down -k Down -k Down -k Return
+gkeys -k Down -k Down -k Down -k Right -k Return
 wait_ev library_content; sleep 2
 shot "$OUT/gl-library.png"
 gkeys -k Down -k Down -k Down; sleep 0.5

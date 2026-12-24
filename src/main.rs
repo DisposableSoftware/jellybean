@@ -1,9 +1,7 @@
-mod address;
 #[cfg(test)]
 mod art_tests;
 mod browse;
 mod cli;
-mod discovery;
 mod focus_ring;
 mod help;
 mod keys;
@@ -26,6 +24,7 @@ mod window;
 
 use gtk::{gio, glib, prelude::*};
 use jellybean::{accounts, config, homecache, imagecache, jellyfin, mpv, perf, tracks};
+pub(crate) use jellybean::{address, discovery};
 
 pub const APP_ID: &str = "io.github.DisposableSoftware.Jellybean";
 
