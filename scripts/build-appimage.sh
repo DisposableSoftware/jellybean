@@ -20,3 +20,5 @@ rm -f -- "$f"
 install -m755 "$out" "$f"
 echo "$f"
 echo "size: $(du -h "$f" | cut -f1)" >&2
+# Old builds left in the store by earlier runs (nothing roots them, `--no-link`) are removed (PKG-18).
+scripts/clean-builds.sh --store-only --quiet --yes || true

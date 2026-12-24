@@ -114,6 +114,8 @@ data/              desktop entry, metainfo, icon, config.example.ini +
                    keybindings.example.ini (first-run files)                 CONF-2
                    jellybean.1 (man page, checked by spec_tests)                  INT-32
 nix/appimage.nix     the AppImage: closure + Mesa + libmpv + patched AppRun (PKG-1 to PKG-6, PKG-16)
+scripts/clean-builds.sh  removes old Jellybean builds: old dist/ images, stale result links, unrooted store paths (dry run unless --yes)  PKG-18
+scripts/manual/clean-builds.sh  the cleanup in a fake repo: dry run, --yes, the newest and the rooted stay  PKG-18
 scripts/build-appimage.sh  nix build .#appimage into dist/
 scripts/install-steamos.sh  the SteamOS one-command installer (curl | bash), ported from Anchorage's  PKG-8 to PKG-14
 scripts/release-assets.sh  stages dist/vX.Y.Z/ for a release                    PKG-7
