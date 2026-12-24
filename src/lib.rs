@@ -12,3 +12,4 @@ pub mod perf;
 pub mod self_update;
 #[cfg(test)]
 mod test_support;
+pub mod tracks;

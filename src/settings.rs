@@ -113,9 +113,7 @@ pub fn bitrate_options(current_mbps: u32) -> (Options, usize) {
 }
 
 /// The languages the subtitle finder steps through (`PLAY-15`): Settings' list without `Server default`.
-pub const SUBTITLE_SEARCH_LANGUAGES: [&str; 12] = [
-    "eng", "fra", "deu", "spa", "ita", "por", "nld", "swe", "rus", "jpn", "kor", "zho",
-];
+pub const SUBTITLE_SEARCH_LANGUAGES: [&str; 12] = tracks::SUBTITLE_SEARCH_LANGUAGES;
 
 pub fn language_options(current: &str) -> (Options, usize) {
     let mut o = vec![("Server default".to_owned(), "server".to_owned())];

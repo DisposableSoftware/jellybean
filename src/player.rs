@@ -724,7 +724,7 @@ impl Player {
             let (audio, subtitle) = if keep_tracks {
                 (self.audio.get(), self.subtitle.get())
             } else {
-                tracks::first_choice(info)
+                tracks::first_choice_with(info, &crate::settings::track_prefs())
             };
             let bitmap = subtitle
                 .and_then(|i| info.streams.iter().find(|s| s.index == i))
@@ -741,7 +741,8 @@ impl Player {
                 self.timing.mark("info");
                 let header = client.auth_header(Some(&session.token));
                 if !keep_tracks {
-                    let (audio, subtitle) = tracks::first_choice(&info);
+                    let (audio, subtitle) =
+                        tracks::first_choice_with(&info, &crate::settings::track_prefs());
                     self.audio.set(audio);
                     self.subtitle.set(subtitle);
                 }

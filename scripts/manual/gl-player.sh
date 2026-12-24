@@ -14,7 +14,9 @@ ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=24 -f lavfi -i sin
   -map 0:v -map 1:a -t 120 -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac "$FAKE/video.mkv"
 LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
 wait_ev home_content; sleep 1.5
-gkeys -k Return                        # the first Continue Watching card
+gkeys -k Return; sleep 1                # the first Continue Watching card: its page
+shot "$OUT/gl-player-0-title.png"
+gkeys -k Return                        # Play
 wait_ev play_requested
 for _ in $(seq 50); do grep -q "GET /Videos/t0/stream" "$FAKE/log" && break; sleep 0.2; done
 sleep 3

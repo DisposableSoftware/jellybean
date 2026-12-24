@@ -19,13 +19,13 @@ mod spec_tests;
 #[cfg(test)]
 mod test_support;
 mod theme;
-mod tracks;
+
 #[cfg(test)]
 mod ui_tests;
 mod window;
 
 use gtk::{gio, glib, prelude::*};
-use jellybean::{accounts, config, homecache, imagecache, jellyfin, mpv, perf};
+use jellybean::{accounts, config, homecache, imagecache, jellyfin, mpv, perf, tracks};
 
 pub const APP_ID: &str = "io.github.DisposableSoftware.Jellybean";
 

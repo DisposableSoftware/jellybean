@@ -140,6 +140,7 @@ pub enum Screen {
     Home,
     Library,
     Player,
+    Title,
 }
 
 pub struct Lib {
@@ -153,6 +154,8 @@ pub struct Lib {
     pub fixed: bool,
     /// The screen this one was opened from, for `back`.
     pub parent: Option<Box<Lib>>,
+    /// The series page this list was opened from, for `back` (`GL-42`).
+    pub back_to: Option<Box<crate::title::Title>>,
 }
 
 pub struct Home {
@@ -169,6 +172,8 @@ pub struct App {
     pub lib: Option<Lib>,
     pub screen: Screen,
     pub player: Option<Player>,
+    pub title: Option<crate::title::Title>,
+    pub steps: crate::episodes::Steps,
     pub images: Images,
     pub focus_since: Instant,
     pub width: i32,
@@ -186,7 +191,7 @@ pub struct App {
     pub hud: Hud,
     /// No saved server or sign-in: nothing to load, `back` and `accept` quit (`GL-21`).
     pub blocked: bool,
-    pending_reports: Rc<std::cell::Cell<u32>>,
+    pub pending_reports: Rc<std::cell::Cell<u32>>,
     pub upd: crate::update::Update,
 }
 
@@ -301,6 +306,8 @@ impl App {
             lib: None,
             screen: Screen::Home,
             player: None,
+            title: None,
+            steps: Default::default(),
             images,
             focus_since: Instant::now(),
             width,
@@ -334,7 +341,7 @@ impl App {
         scale_for(self.height)
     }
 
-    fn design(&self) -> (f32, f32) {
+    pub fn design(&self) -> (f32, f32) {
         let s = self.scale();
         (self.width as f32 / s, self.height as f32 / s)
     }
@@ -423,6 +430,7 @@ impl App {
             self.dirty = true;
         }
         self.quit |= self.upd.restart;
+        self.update_title();
         if self.home.is_none() {
             let d = self.data.borrow();
             if let (Some(v), Some(r), Some(n), Some(l)) =
@@ -484,10 +492,7 @@ impl App {
                     start_ticks: item.position_ticks,
                     ..PlaybackRequest::default()
                 };
-                let r = srv
-                    .client
-                    .playback_info_for(&srv.address, &srv.token, &srv.user_id, &item.id, &req)
-                    .await;
+                let r = crate::playinfo::ask(&srv, &item.id, req, false).await;
                 data.borrow_mut().play = Some(r.map_err(|e| e.describe("the server")));
             });
         }
@@ -499,8 +504,9 @@ impl App {
 
     /// A grid of what is inside `view`: a library or collection (paged), or, with `fixed`, a
     /// series' or season's episodes fetched whole (`GL-16`).
-    fn open_list(&mut self, view: Item, fixed: bool) {
+    pub fn open_list(&mut self, view: Item, fixed: bool) {
         let parent = self.lib.take().map(Box::new);
+        let back_to = self.title.take().map(Box::new);
         self.reset_list();
         perf::mark("library_open", &view.name);
         if fixed {
@@ -514,6 +520,7 @@ impl App {
             top: 0,
             fixed,
             parent,
+            back_to,
         });
         self.screen = Screen::Library;
         self.focus_since = Instant::now();
@@ -567,9 +574,9 @@ impl App {
     /// items, anything else plays (`GL-16`).
     fn open_item(&mut self, item: Item) {
         match item.kind.as_str() {
-            "Series" | "Season" => self.open_list(item, true),
-            _ if item.is_folder => self.open_list(item, false),
-            _ => self.start_play(item),
+            "Season" => self.open_list(item, true),
+            _ if item.is_folder && item.kind != "Series" => self.open_list(item, false),
+            _ => self.open_title(item),
         }
     }
 
@@ -599,7 +606,7 @@ impl App {
                 }
                 self.data.borrow().lib_items.get(l.card)?.clone()
             }
-            Screen::Player => None,
+            Screen::Player | Screen::Title => None,
         }
     }
 
@@ -667,6 +674,7 @@ impl App {
             }
             Screen::Home => self.act_home(a),
             Screen::Library => self.act_library(a),
+            Screen::Title => self.act_title(a),
         }
         perf::mark("focus", &self.focus_desc());
     }
@@ -718,6 +726,7 @@ impl App {
                 None => format!("library card {} top {}", l.card, l.top),
             }),
             Screen::Player => "player".to_owned(),
+            Screen::Title => self.title_focus_desc(),
         }
     }
 
@@ -829,6 +838,7 @@ impl App {
             },
             Action::Back => {
                 let parent = lib.parent.take();
+                let back_to = lib.back_to.take();
                 match parent {
                     Some(p) => {
                         self.lib = Some(*p);
@@ -838,6 +848,10 @@ impl App {
                         self.screen = Screen::Home;
                         self.lib = None;
                     }
+                }
+                if let Some(t) = back_to {
+                    self.title = Some(*t);
+                    self.screen = Screen::Title;
                 }
                 self.focus_since = Instant::now();
             }
@@ -861,7 +875,7 @@ impl App {
         }
     }
 
-    fn start_play(&mut self, item: Item) {
+    pub fn start_play(&mut self, item: Item) {
         perf::mark("play_requested", &item.id);
         self.status = format!("Starting {}", item.name);
         self.player = Some(Player::pending(item.clone()));
@@ -882,6 +896,7 @@ impl App {
                 if let Some(old) = &self.player {
                     np.item = old.item.clone();
                 }
+                np.attach(self.srv.clone(), self.steps.note.take());
                 self.player = Some(np);
             }
             Err(e) => {
@@ -923,7 +938,10 @@ impl App {
             }
             p.close();
         }
-        self.screen = if self.lib.is_some() {
+        self.screen = if self.title.is_some() {
+            self.refresh_title();
+            Screen::Title
+        } else if self.lib.is_some() {
             Screen::Library
         } else {
             Screen::Home
@@ -932,7 +950,7 @@ impl App {
         self.dirty = true;
     }
 
-    fn spawn_report(&self, kind: ReportKind, report: jellybean::jellyfin::Report) {
+    pub fn spawn_report(&self, kind: ReportKind, report: jellybean::jellyfin::Report) {
         let (srv, pending) = (self.srv.clone(), self.pending_reports.clone());
         pending.set(pending.get() + 1);
         glib::MainContext::default().spawn_local(async move {
@@ -946,6 +964,7 @@ impl App {
 
     /// Tells the server how playback is going (`GL-17`).
     pub fn tick_player(&mut self) {
+        self.tick_steps();
         let due = self
             .player
             .as_mut()
@@ -967,7 +986,7 @@ impl App {
             || matches!(self.screen, Screen::Player)
     }
 
-    fn focus_scale(&self) -> f32 {
+    pub fn focus_scale(&self) -> f32 {
         let t = (self.focus_since.elapsed().as_secs_f32() / 0.12).min(1.0);
         let e = 1.0 - (1.0 - t) * (1.0 - t);
         1.0 + (FOCUS_SCALE - 1.0) * e
@@ -989,6 +1008,7 @@ impl App {
         match self.screen {
             Screen::Home => self.draw_home(gfx, text, s, w, h),
             Screen::Library => self.draw_library(gfx, text, s, w, h),
+            Screen::Title => self.draw_title(gfx, text, s, w, h),
             Screen::Player => {
                 if let Some(p) = &mut self.player {
                     p.draw(gfx, text, s, w, h, self.width, self.height);
@@ -999,7 +1019,7 @@ impl App {
         self.hud.draw(gfx, text, s, (self.width, self.height));
     }
 
-    fn poster_req(&self, item: &Item, base: f32, kind: Kind) -> Option<Req> {
+    pub fn poster_req(&self, item: &Item, base: f32, kind: Kind) -> Option<Req> {
         let s = self.scale();
         match kind {
             Kind::Poster => item.poster_tag.as_ref().map(|t| Req {
@@ -1028,7 +1048,7 @@ impl App {
     /// One card: the picture, a progress bar, the title and the line under it. `x`, `y` are
     /// the top-left in design px; `pic` is the picture's size.
     #[allow(clippy::too_many_arguments)]
-    fn card(
+    pub fn card(
         &mut self,
         g: &mut Gfx,
         t: &mut Text,
@@ -1098,7 +1118,7 @@ impl App {
     }
 
     /// The focus outline around `p`, drawn after the card (`LOOK-16`).
-    fn ring(g: &mut Gfx, s: f32, p: Rect, radius: f32) {
+    pub fn ring(g: &mut Gfx, s: f32, p: Rect, radius: f32) {
         let ring = p.inflate((OUTLINE_GAP + OUTLINE) * s);
         g.rrect(
             ring,
