@@ -47,7 +47,7 @@ src/lib.rs         the non-UI code both binaries share (accounts, address, bindi
 src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KEY-1
 src/bin/jellybean-gl/update.rs  the GL app's self-update: updater thread, home button, update screen   GL-24 UPD-12
 scripts/manual/gl-update.sh  the GL AppImage updates itself from a fake release server under bwrap   GL-24
-src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages with their Cast & Crew row (title.rs), option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45, GL-100 to GL-105
+src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages with their Cast & Crew and More Like This rows (title.rs), option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45, GL-100 to GL-109
 src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages (next-up button, seasons row or episode rows, `Go to series`) with their Cast & Crew row (title.rs), option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45, GL-100 to GL-103
 src/bin/jellybean-gl/anim.rs  Spring and Tween on one frame clock, follow() for scrollers, ring() slide, appear() fades, the animations switch   GL-90 to GL-95
 scripts/manual/gl-anim.sh  scroll offsets between start and end, the ring on the card mid-scroll, animations off   GL-90 to GL-94
@@ -55,6 +55,7 @@ src/bin/jellybean-gl/episode_list.rs  the episode list (compact rows under the h
 scripts/manual/gl-series-page.sh  a series always opens its page (one season, no overview, no seasons), `Go to series`, the season hero after each `down`, a mid-fade shot   GL-42 GL-46 to GL-49
 src/bin/jellybean-gl/person.rs  the person page (photo, name, birth line, biography, grid of titles, paged) and the stack of pages that `back` walks (Frame, App::trail)   GL-102 GL-103
 scripts/manual/gl-cast.sh  Cast & Crew row, person page, five pages deep and back, no titles, no people, a series and an episode, a cast of 40, a long biography   GL-100 to GL-105
+scripts/manual/gl-similar.sh  More Like This row: Down through buttons and cast to it, along it, accept and back (no new request), empty, failing and dirty answers, no cast row, series and episode pages, slow posters   GL-106 to GL-109
 scripts/manual/gl-images.sh  a library opened with one key and a slow server, no key after: every poster in view is drawn, the loop idles again   GL-104 GL-105
 src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
 src/bin/jellybean-gl/screens/mod.rs search.rs signin.rs  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55

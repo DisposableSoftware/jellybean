@@ -87,7 +87,8 @@ check "back to home" "home 0 0" "$(focus)"
 gkeys -k Down -k Right -k Right -k Return; sleep 1.5
 check "Next Up's third card, Gattaca, has no people and opens" "title button 0" "$(focus)"
 shot "$OUT/gl-cast-nopeople-$tag.png"
-gkeys -k Down; check "down finds no cast row" "title button 0" "$(focus)"
+gkeys -k Down; check "down finds no cast row, the similar row is next (GL-108)" "title similar 0" "$(focus)"
+gkeys -k Up; check "up returns to the button" "title button 0" "$(focus)"
 gkeys -k Escape; sleep 0.5
 
 echo "-- a series and an episode"

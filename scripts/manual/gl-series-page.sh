@@ -54,6 +54,7 @@ gkeys -k Down; check "its one episode is reachable" "title episode 0" "$(focus)"
 gkeys -k Escape; sleep 0.8; gkeys -k Escape; sleep 0.8
 
 echo "-- no seasons"
+echo empty >"$FAKE/similar"  # a series with no cast has its similar row to Down into (GL-108)
 open_series empty 3
 shot "$OUT/gl-sp-no-seasons.png"
 check "the page opens with no button and no crash" "title button 0" "$(focus)"
@@ -61,6 +62,7 @@ gkeys -k Down -k Right -k Return; sleep 0.5
 check "keys do nothing on it" "title button 0" "$(focus)"
 check "the window is still there" 1 "$(win_count)"
 gkeys -k Escape; sleep 0.8; gkeys -k Escape; sleep 0.8
+rm -f "$FAKE/similar"
 
 echo "-- two seasons, ten episodes"
 open_series "ten ep" 4

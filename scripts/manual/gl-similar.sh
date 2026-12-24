@@ -120,16 +120,17 @@ check "back to home" "home 3 3" "$(focus)"
 
 echo "-- posters come in without a key, with a slow server (GL-109)"
 echo 700 >"$FAKE/poster-latency"
-gkeys -k Up -k Up -k Up; sleep 0.3
+kill "$PID"; sleep 1; rm -rf "$T/cache"/*
+LOG=$T/app2.log launch "$T/cfg" ${GL_ARGS:-}
+wait_ev home_content 2; sleep 6
 gkeys -k Return; sleep 1.5
 gkeys -k Down -k Down
-t0=$(awk '$2=="title_open"{t=$1} END{print t+0}' "$LOGF")
 sleep 6
 check "the row is focused" "title similar 0" "$(focus)"
 shot "$OUT/gl-similar-slow-$tag.png"
 flat=$(magick "$OUT/gl-similar-slow-$tag.png" -fuzz 0.5% -fill black -opaque "#29293a" -fill white +opaque "#29293a" -format "%[fx:(1-mean)*100]" info:)
 check "no placeholder box is left in the row (GL-109)" yes "$(awk -v f="$flat" 'BEGIN{print (f<0.3)?"yes":"no"}')"
-check "pictures were drawn after the page opened, with no key after Down" yes "$(awk -v t="$t0" '$2=="image_shown"&&$1>t{c++} END{print (c>=3)?"yes":"no"}' "$LOGF")"
+check "pictures were drawn after the page opened, with no key after Down" yes "$(awk '$2=="title_open"{o=1;c=0} o&&$2=="image_shown"{c++} END{print (c>=3)?"yes":"no"}' "$LOGF")"
 f0=$(grep -c " frame " "$LOGF"); sleep 2; f1=$(grep -c " frame " "$LOGF")
 check "the loop is idle again" yes "$([ $((f1 - f0)) -le 5 ] && echo yes)"
 echo "shots in $OUT"
