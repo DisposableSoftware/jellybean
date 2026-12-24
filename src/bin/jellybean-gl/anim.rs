@@ -473,7 +473,10 @@ mod tests {
         assert!(v > 0.0 && x > 0.0 && x < 300.0);
         s.target = 600.0;
         s.step(0.0, OMEGA);
-        assert!((s.x - x).abs() < 1e-3 && (s.v - v).abs() < 0.1, "no jump at the change");
+        assert!(
+            (s.x - x).abs() < 1e-3 && (s.v - v).abs() < 0.1,
+            "no jump at the change"
+        );
         s.step(1.0 / 240.0, OMEGA);
         assert!(
             (s.x - x).abs() < v / 240.0 * 2.0,

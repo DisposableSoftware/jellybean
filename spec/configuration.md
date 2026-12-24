@@ -17,7 +17,7 @@
 | `CONF-11` | `[playback] audio_language`: a language code (`eng`, `en`, `fra` ...) for the audio track to start with, or `server` (the default) to use the server's choice (`PLAY-12`). | done | `config::tests`, `spec_tests` |
 | `CONF-12` | `[playback] subtitle_language`: a language code for the subtitles to start with, or `server` (the default) for none preferred (`PLAY-12`). | done | `config::tests`, `spec_tests` |
 | `CONF-13` | `[playback] subtitles`: `off`, `auto` or `always`, default `auto` (`PLAY-12`). An unknown value falls back to `auto` with a warning. | done | `config::tests`, `spec_tests` |
-| `CONF-14` | `[appearance] animations`: `on` or `off`, default `on`. `off` turns every animation of `jellybean-gl` off (`GL-80`); the settings screen has the same switch. An unknown value falls back to `on` with a warning. | planned | `config::tests`, `spec_tests` |
+| `CONF-14` | `[appearance] animations`: `on` or `off`, default `on`. `off` turns every animation of `jellybean-gl` off (`GL-80`); the settings screen has the same switch. An unknown value falls back to `on` with a warning. | done | `config::tests::animations_are_on_unless_the_file_says_off`, `spec_tests` |
 
 ## Defaults
 
