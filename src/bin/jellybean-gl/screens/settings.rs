@@ -19,6 +19,7 @@ pub struct Live {
     pub subtitles: SubtitleMode,
     pub fullscreen: Fullscreen,
     pub check_updates: bool,
+    pub animations: bool,
 }
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
@@ -36,6 +37,7 @@ pub fn live() -> Live {
             subtitles: c.subtitles,
             fullscreen: c.fullscreen,
             check_updates: c.check_updates,
+            animations: c.animations,
         }
     })
     .clone()
@@ -75,6 +77,10 @@ pub fn apply_live(key: &str, value: &str) {
         }
         "fullscreen" => l.fullscreen = fullscreen_of(value),
         "check" => l.check_updates = value == "true",
+        "animations" => {
+            l.animations = value != "off";
+            crate::anim::set_enabled(l.animations);
+        }
         _ => {}
     }
     *LIVE
@@ -267,6 +273,15 @@ pub fn rows(l: &Live, acct: &Account) -> Vec<Row> {
             "fullscreen",
             fullscreen_options(l.fullscreen),
         ),
+        pick(
+            "Animations",
+            "appearance",
+            "animations",
+            (
+                pairs(&[("On", "on"), ("Off", "off")]),
+                usize::from(!l.animations),
+            ),
+        ),
         Row::Head("Updates"),
         pick(
             "Check for updates",
@@ -408,12 +423,13 @@ impl State {
             };
             ui::keep_visible(&mut self.top, y, hh, ui::view_h(h));
         }
+        let top = crate::anim::follow(crate::app::K_LIST_Y, self.top);
         g.push_clip(ui::view(s, w, h));
         let x = ui::left(w);
         let mut ringed = None;
         for (i, row) in self.rows.iter().enumerate() {
             let (y, hh) = lay[i];
-            let ry = ui::TOP + y - self.top;
+            let ry = ui::TOP + y - top;
             if ry + hh < ui::TOP - 8.0 || ry > h {
                 continue;
             }
@@ -450,7 +466,7 @@ impl State {
             }
         }
         if let Some(r) = ringed {
-            ui::ring(g, s, r);
+            ui::ring(g, s, r, 0x6_0000 + self.focus as u64);
         }
         g.pop_clip();
         ui::status(g, t, s, w, h, &self.status);
@@ -469,6 +485,7 @@ mod tests {
             subtitles: SubtitleMode::Auto,
             fullscreen: Fullscreen::Auto,
             check_updates: true,
+            animations: true,
         }
     }
 

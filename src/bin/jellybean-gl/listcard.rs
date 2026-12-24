@@ -104,6 +104,7 @@ pub fn draw(
     g.rrect(card, 24.0 * s, MANTLE, None);
     let x = card.x + PAD * s;
     t.draw(g, &head, x, card.y + PAD * s, TEXT);
+    let scroll = crate::anim::follow(crate::app::K_LIST_Y + 3, scroll);
     let top = card.y + (PAD + head_h) * s;
     g.push_clip(Rect::new(
         card.x,

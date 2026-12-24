@@ -244,13 +244,15 @@ impl Page for Search {
 
         let view = Rect::new(0.0, head * s, w * s, (h - head) * s);
         g.push_clip(view);
-        let first = self.top * cols;
-        let last = ((self.top + vis + 1) * cols).min(self.items.len());
+        let ytop = crate::anim::follow(crate::app::K_LIST_Y + 4, self.top as f32 * CELL_H);
+        let r0 = (ytop / CELL_H).floor().max(0.0) as usize;
+        let first = r0 * cols;
+        let last = ((r0 + vis + 2) * cols).min(self.items.len());
         let mut focused: Option<(Item, f32, f32)> = None;
         for i in first..last {
-            let (row, col) = (i / cols - self.top, i % cols);
+            let (row, col) = (i / cols, i % cols);
             let cx = x0 + col as f32 * CELL_W + crate::theme::GRID_MARGIN.0;
-            let cy = head + row as f32 * CELL_H + crate::theme::GRID_MARGIN.1;
+            let cy = head + row as f32 * CELL_H - ytop + crate::theme::GRID_MARGIN.1;
             let it = self.items[i].clone();
             if self.focus == Focus::Grid && i == self.card {
                 focused = Some((it, cx, cy));

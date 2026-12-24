@@ -42,6 +42,7 @@ struct Tex {
     tex: glow::Texture,
     size: (i32, i32),
     used: u64,
+    born: f32,
 }
 
 pub struct Images {
@@ -62,6 +63,8 @@ pub struct Images {
 pub struct Got {
     pub tex: glow::Texture,
     pub size: (i32, i32),
+    /// 0 to 1 while the picture fades in over its placeholder (`GL-84`).
+    pub fade: f32,
 }
 
 /// Pixels as premultiplied RGBA, row by row.
@@ -114,6 +117,7 @@ impl Images {
             return Some(Got {
                 tex: t.tex,
                 size: t.size,
+                fade: crate::anim::fade_since(t.born),
             });
         }
         self.wanted.insert(key.clone());
@@ -150,6 +154,7 @@ impl Images {
                                 tex: t,
                                 size: (w, h),
                                 used: self.frame,
+                                born: crate::anim::time(),
                             },
                         );
                         changed = true;

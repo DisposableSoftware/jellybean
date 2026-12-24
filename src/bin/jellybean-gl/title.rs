@@ -495,10 +495,12 @@ impl App {
             return;
         };
         let cy = y + 44.0;
+        let scroll_a = crate::anim::follow(crate::app::K_LIST_Y + 5, scroll);
         g.push_clip(Rect::new(0.0, cy * s - 24.0 * s, w * s, 420.0 * s));
         let mut focused = None;
         for (i, it) in list.iter().enumerate() {
             let x = SIDE + ROOM + i as f32 * CELL_W - scroll;
+            let x = x + (scroll - scroll_a);
             if x > w || x + CELL_W < 0.0 {
                 continue;
             }
@@ -513,6 +515,7 @@ impl App {
             let (cw, ch) = GRID_POSTER;
             g.push_scale_about(k, (x + cw / 2.0) * s, (cy + (ch + 58.0) / 2.0) * s);
             let p = Rect::new(x * s, cy * s, cw * s, ch * s);
+            let p = crate::anim::ring(0x7_0000 + focus as u64, p);
             g.glow(
                 p.inflate(OUTLINE_GAP * s),
                 RADIUS * s,

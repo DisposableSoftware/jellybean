@@ -104,11 +104,12 @@ impl State {
         let lay = self.layout();
         let (y, hh) = lay[self.focus.min(lay.len() - 1)];
         ui::keep_visible(&mut self.top, y, hh, ui::view_h(h));
+        let top = crate::anim::follow(crate::app::K_LIST_Y + 1, self.top);
         g.push_clip(ui::view(s, w, h));
         let x = ui::left(w);
         let mut ringed = None;
         for (i, &(y, hh)) in lay.iter().enumerate() {
-            let r = Rect::new(x, ui::TOP + y - self.top, ui::LIST_W, hh);
+            let r = Rect::new(x, ui::TOP + y - top, ui::LIST_W, hh);
             let focused = i == self.focus;
             match self.servers.get(i) {
                 Some(sv) => {
@@ -141,7 +142,7 @@ impl State {
             }
         }
         if let Some(r) = ringed {
-            ui::ring(g, s, r);
+            ui::ring(g, s, r, 0x5_0000 + self.focus as u64);
         }
         g.pop_clip();
     }

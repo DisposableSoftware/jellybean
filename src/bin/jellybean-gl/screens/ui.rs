@@ -84,7 +84,8 @@ pub fn row(g: &mut Gfx, t: &mut Text, s: f32, r: Rect, name: &str, value: &str, 
 }
 
 /// The focus outline round `r` (design px), drawn after every row of the screen (`GL-10`).
-pub fn ring(g: &mut Gfx, s: f32, r: Rect) {
+pub fn ring(g: &mut Gfx, s: f32, r: Rect, key: u64) {
+    let r = crate::anim::ring(key, r);
     g.rrect(
         scaled(r, s).inflate((OUTLINE_GAP + OUTLINE) * s),
         (16.0 + OUTLINE_GAP + OUTLINE) * s,
@@ -126,7 +127,12 @@ pub fn menu_card(
         y += ROW_H + GAP;
     }
     if let Some(r) = ringed {
-        ring(g, s, r);
+        ring(
+            g,
+            s,
+            r,
+            0x4_0000 + focus as u64 + u64::from(crate::anim::hash(title)) * 64,
+        );
     }
 }
 

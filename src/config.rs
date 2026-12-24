@@ -54,6 +54,8 @@ pub struct Config {
     pub subtitle_language: String,
     /// `[playback] subtitles` (`CONF-13`).
     pub subtitles: SubtitleMode,
+    /// `[appearance] animations` (`CONF-14`, `GL-80`).
+    pub animations: bool,
     /// Overrides from `keybindings.ini`; see `keys::BINDINGS` for names and defaults.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -69,6 +71,7 @@ impl Default for Config {
             audio_language: String::new(),
             subtitle_language: String::new(),
             subtitles: SubtitleMode::Auto,
+            animations: true,
             keybindings: HashMap::new(),
         }
     }
@@ -138,6 +141,19 @@ impl Config {
                         "config.ini: unknown subtitles '{other}', using auto"
                     );
                     SubtitleMode::Auto
+                }
+            };
+        }
+        if let Ok(v) = kf.string("appearance", "animations") {
+            cfg.animations = match v.trim() {
+                "on" => true,
+                "off" => false,
+                other => {
+                    glib::g_warning!(
+                        "jellybean",
+                        "config.ini: unknown animations '{other}', using on"
+                    );
+                    true
                 }
             };
         }
@@ -379,6 +395,20 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn animations_are_on_unless_the_file_says_off() {
+        let parse = |text: &str| {
+            let kf = glib::KeyFile::new();
+            kf.load_from_data(text, glib::KeyFileFlags::NONE).unwrap();
+            Config::from_keyfile(&kf).animations
+        };
+        assert!(Config::default().animations);
+        assert!(parse(""));
+        assert!(!parse("[appearance]\nanimations = off\n"));
+        assert!(parse("[appearance]\nanimations = on\n"));
+        assert!(parse("[appearance]\nanimations = sometimes\n"));
     }
 
     #[test]

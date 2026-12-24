@@ -1,6 +1,7 @@
 //! `jellybean-gl`: the renderer experiment (`spec/renderer.md`). An SDL3 window with an
 //! OpenGL context, our own scene and focus, libmpv drawing into the same context.
 
+mod anim;
 mod app;
 mod episodes;
 mod gfx;
@@ -105,6 +106,7 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
             proc_address(std::ptr::null_mut(), s.as_ptr()) as *const _
         })
     };
+    anim::set_enabled(config::get().animations);
     let mut gfx = Gfx::new(gl, ATLAS)?;
     perf::mark("gl", &gfx.renderer());
     let mut text = text::Text::new(ATLAS);

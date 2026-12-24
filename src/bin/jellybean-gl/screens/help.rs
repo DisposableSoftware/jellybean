@@ -57,9 +57,10 @@ impl State {
         ui::title(g, t, s, w, "Keyboard shortcuts");
         let max = (self.content_h() - ui::view_h(h)).max(0.0);
         self.top = self.top.min(max);
+        let top = crate::anim::follow(crate::app::K_LIST_Y + 2, self.top);
         g.push_clip(ui::view(s, w, h));
         let x = ui::left(w);
-        let mut y = ui::TOP + 8.0 - self.top;
+        let mut y = ui::TOP + 8.0 - top;
         for (group, rows) in &self.groups {
             let hd = t.shape(group, BODY * s, 800, None, 1);
             t.draw(g, &hd, (x + ui::PAD) * s, (y + 24.0) * s, SUBTEXT0);
