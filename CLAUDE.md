@@ -50,6 +50,7 @@ scripts/manual/gl-update.sh  the GL AppImage updates itself from a fake release 
 src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages, option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45
 src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
 src/bin/jellybean-gl/screens/mod.rs search.rs signin.rs  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55
+scripts/manual/gl-overview.sh  long overviews stay in their boxes (hero, title page), `text::Text::shape_block`   GL-80
 scripts/manual/gl-text.sh gl-signin.sh  typing with wtype, search, add server, Quick Connect, password, ended session   GL-50 to GL-55
 src/bindings.rs   the key table (BINDINGS), the help groups and key labels, shared; keys.rs re-exports it     KEY-1 WIN-5
 src/bin/jellybean-gl/screens/shell.rs  the stack of settings, help, server list and cards over home, `App::shell_act`, the effects (`Effect::AddServer`, `SignIn`, `OpenUpdate`), sign-out of the server in use   GL-60 to GL-63 GL-70

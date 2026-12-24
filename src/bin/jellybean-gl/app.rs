@@ -1245,8 +1245,14 @@ impl App {
                 );
             }
             if !it.overview.is_empty() {
-                let ov: String = it.overview.chars().take(600).collect();
-                let o = t.shape(&ov, BODY * s, 400, Some(w * 0.55 * s), 2);
+                let o = t.shape_block(
+                    &it.overview,
+                    BODY * s,
+                    400,
+                    Some(w * 0.55 * s),
+                    2,
+                    crate::text::Flow::Flat,
+                );
                 t.draw(
                     g,
                     &o,

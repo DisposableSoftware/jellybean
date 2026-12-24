@@ -34,9 +34,66 @@ pub struct Shaped {
     pub height: f32,
     #[cfg_attr(not(test), allow(dead_code))]
     pub lines: usize,
+    /// Width and height in px of the box `draw` clips to; a block has one (`GL-80`).
+    clip: Option<(f32, f32)>,
 }
 
-type ShapeKey = (String, u32, u16, u32, usize);
+type ShapeKey = (String, u32, u16, u32, usize, u8);
+
+struct Run {
+    glyphs: Vec<PGlyph>,
+    width: f32,
+    lines: usize,
+}
+
+/// How a block treats the line breaks of its source (`GL-80`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Flow {
+    /// Every run of whitespace, newlines included, is one space: one paragraph.
+    Flat = 0,
+    /// A newline ends a line, a run of blank lines is one small gap.
+    Paragraphs = 1,
+}
+
+const MAX_CHARS: usize = 2000;
+
+/// The text of a block as groups: `Some(line)` is text, `None` is one gap. Control
+/// characters go, runs of white space are one space, the length is bounded.
+pub fn normalise(text: &str, flow: Flow) -> Vec<Option<String>> {
+    let clean: String = text
+        .chars()
+        .filter(|c| !c.is_control() || c.is_whitespace())
+        .take(MAX_CHARS)
+        .collect();
+    let squash = |l: &str| l.split_whitespace().collect::<Vec<_>>().join(" ");
+    match flow {
+        Flow::Flat => {
+            let one = squash(&clean);
+            if one.is_empty() {
+                vec![]
+            } else {
+                vec![Some(one)]
+            }
+        }
+        Flow::Paragraphs => {
+            let mut out: Vec<Option<String>> = Vec::new();
+            for l in clean.lines() {
+                let l = squash(l);
+                if l.is_empty() {
+                    if matches!(out.last(), Some(Some(_))) {
+                        out.push(None);
+                    }
+                } else {
+                    out.push(Some(l));
+                }
+            }
+            while matches!(out.last(), Some(None)) {
+                out.pop();
+            }
+            out
+        }
+    }
+}
 
 pub struct Text {
     fs: FontSystem,
@@ -85,7 +142,9 @@ impl Text {
     }
 
     /// Shapes `text` at `px` physical px, at most `lines` lines of `max_w` px, with an
-    /// ellipsis where it is cut. `weight` is 400, 700 or 800.
+    /// ellipsis where it is cut. `weight` is 400, 700 or 800. With `lines` of 2 or more and a
+    /// width it is a block (`shape_block`): paragraphs stack against one line budget and
+    /// the result is clipped to its box when drawn (`GL-80`).
     pub fn shape(
         &mut self,
         text: &str,
@@ -94,12 +153,45 @@ impl Text {
         max_w: Option<f32>,
         lines: usize,
     ) -> Rc<Shaped> {
+        if lines >= 2 && max_w.is_some() {
+            return self.shape_block(text, px, weight, max_w, lines, Flow::Paragraphs);
+        }
+        self.shape_cached(text, px, weight, max_w, lines, Flow::Flat, false)
+    }
+
+    /// A text block (`GL-80`): normalised, wrapped to `max_w`, at most `lines` lines in all,
+    /// an ellipsis on the last visible line when more follows, and a clip box that `draw`
+    /// applies, so no glyph can leave the box whatever the content.
+    pub fn shape_block(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_w: Option<f32>,
+        lines: usize,
+        flow: Flow,
+    ) -> Rc<Shaped> {
+        self.shape_cached(text, px, weight, max_w, lines.max(1), flow, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn shape_cached(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_w: Option<f32>,
+        lines: usize,
+        flow: Flow,
+        block: bool,
+    ) -> Rc<Shaped> {
         let key: ShapeKey = (
             text.to_owned(),
             px.to_bits(),
             weight,
             max_w.map_or(0, |w| w.round() as u32 + 1),
             lines,
+            flow as u8 + 2 * block as u8,
         );
         if let Some(s) = self.cache.get(&key) {
             return s.clone();
@@ -107,10 +199,94 @@ impl Text {
         if self.cache.len() > 4000 {
             self.cache.clear();
         }
+        let shaped = Rc::new(if block {
+            self.block(text, px, weight, max_w, lines, flow)
+        } else {
+            let one = self.run(text, px, weight, max_w, lines, Wrap::Word);
+            Shaped {
+                glyphs: one.glyphs,
+                width: one.width,
+                height: one.lines as f32 * (px * 1.25).round(),
+                lines: one.lines,
+                clip: None,
+            }
+        });
+        self.cache.insert(key, shaped.clone());
+        shaped
+    }
+
+    fn block(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_w: Option<f32>,
+        lines: usize,
+        flow: Flow,
+    ) -> Shaped {
+        let line_h = (px * 1.25).round();
+        let groups = normalise(text, flow);
+        let gap = (px * 0.5).round();
+        let mut glyphs = Vec::new();
+        let (mut width, mut used, mut y_off) = (0.0f32, 0usize, 0.0f32);
+        let mut pending_gap = false;
+        let mut i = 0;
+        while i < groups.len() && used < lines {
+            let Some(g) = &groups[i] else {
+                pending_gap = true;
+                i += 1;
+                continue;
+            };
+            let more = groups[i + 1..].iter().any(|g| g.is_some());
+            let room = lines - used;
+            let free = self.run(g, px, weight, max_w, usize::MAX / 2, Wrap::WordOrGlyph);
+            let cut = free.lines > room || (free.lines == room && more);
+            let mut one = if cut && free.lines <= room {
+                // It fills the last line exactly and more follows: end it with an ellipsis.
+                let tail = format!("{}\u{2026}", g.trim_end());
+                self.run(&tail, px, weight, max_w, room, Wrap::WordOrGlyph)
+            } else {
+                self.run(g, px, weight, max_w, room, Wrap::WordOrGlyph)
+            };
+            if pending_gap && used > 0 && y_off < 2.0 * gap {
+                y_off += gap;
+            }
+            pending_gap = false;
+            let dy = (y_off + used as f32 * line_h).round() as i32;
+            for pg in one.glyphs.drain(..) {
+                glyphs.push(PGlyph { y: pg.y + dy, ..pg });
+            }
+            width = width.max(one.width);
+            used += one.lines;
+            if cut {
+                break;
+            }
+            i += 1;
+        }
+        let height = used as f32 * line_h + y_off;
+        let clip_w = max_w.unwrap_or(width.max(1.0));
+        Shaped {
+            glyphs,
+            width,
+            height,
+            lines: used,
+            clip: Some((clip_w, height)),
+        }
+    }
+
+    fn run(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_w: Option<f32>,
+        lines: usize,
+        wrap: Wrap,
+    ) -> Run {
         let line_h = (px * 1.25).round();
         let mut buf = Buffer::new(&mut self.fs, Metrics::new(px, line_h));
         buf.set_hinting(Hinting::Enabled);
-        buf.set_wrap(Wrap::Word);
+        buf.set_wrap(wrap);
         buf.set_ellipsize(Ellipsize::End(EllipsizeHeightLimit::Lines(lines.max(1))));
         buf.set_size(max_w, None);
         let attrs = Attrs::new()
@@ -141,14 +317,11 @@ impl Text {
                 });
             }
         }
-        let shaped = Rc::new(Shaped {
+        Run {
             glyphs,
             width,
-            height: n as f32 * line_h,
             lines: n,
-        });
-        self.cache.insert(key, shaped.clone());
-        shaped
+        }
     }
 
     fn slot(&mut self, gfx: &Gfx, key: CacheKey) -> Option<Slot> {
@@ -190,6 +363,18 @@ impl Text {
     /// Draws shaped text with its top-left at (`x`, `y`) of the current space. The origin is
     /// put on a whole pixel so glyphs keep the grid they were hinted for.
     pub fn draw(&mut self, gfx: &mut Gfx, s: &Shaped, x: f32, y: f32, color: Color) {
+        let k = gfx.scale();
+        if let Some((cw, ch)) = s.clip {
+            // A little room at the sides for the overhang of a hinted glyph.
+            gfx.push_clip(Rect::new(x - 2.0 / k, y, (cw + 4.0) / k, ch / k));
+        }
+        self.draw_glyphs(gfx, s, x, y, color);
+        if s.clip.is_some() {
+            gfx.pop_clip();
+        }
+    }
+
+    fn draw_glyphs(&mut self, gfx: &mut Gfx, s: &Shaped, x: f32, y: f32, color: Color) {
         let (sx, sy) = gfx.to_screen(x, y);
         let k = gfx.scale();
         let (ox, oy) = (sx.round(), sy.round());
@@ -269,5 +454,123 @@ mod tests {
         let regular = t.shape("Continue Watching", 26.0, 400, None, 1).width;
         let heavy = t.shape("Continue Watching", 26.0, 800, None, 1).width;
         assert!(heavy > regular + 1.0, "{heavy} against {regular}");
+    }
+
+    const CHAPTERS: &str = "ACTION BUTTON PICTURES PRESENTS LOS ANGELES NOIRE\n\n\"Boy that steak has seen better days.\"\n\n. . . And we can commit disrespect in our griefs!\n\n00:00:00 - Overture\n00:03:23 - Introduction\n02:44:14 - Episode #7\n02:59:08 - Episode #8\n03:22:55 - Episode #9\n03:39:08 - Episode #10\n";
+
+    fn block(text: &str, lines: usize, flow: Flow) -> Rc<Shaped> {
+        Text::new(256).shape_block(text, 20.0, 400, Some(500.0), lines, flow)
+    }
+
+    fn inside(s: &Shaped, lines: usize) {
+        let (cw, ch) = s.clip.expect("a block has a clip box");
+        assert!(s.lines <= lines, "{} lines of {lines}", s.lines);
+        assert!(s.width <= 500.5, "width {}", s.width);
+        assert!(s.height <= ch + 0.01 && s.height <= lines as f32 * 25.0 + 20.0);
+        assert!((cw - 500.0).abs() < 0.01);
+        for g in &s.glyphs {
+            assert!(
+                g.y as f32 <= s.height,
+                "glyph at {} under {}",
+                g.y,
+                s.height
+            );
+        }
+    }
+
+    #[test]
+    fn a_chapter_list_is_a_flat_two_line_hero_with_an_ellipsis() {
+        let s = block(CHAPTERS, 2, Flow::Flat);
+        inside(&s, 2);
+        assert_eq!(s.lines, 2);
+        let all = Text::new(256).shape_block(CHAPTERS, 20.0, 400, Some(500.0), 20, Flow::Flat);
+        assert!(all.lines > 2 && s.glyphs.len() < all.glyphs.len());
+    }
+
+    #[test]
+    fn paragraphs_share_one_line_budget() {
+        let s = block(CHAPTERS, 4, Flow::Paragraphs);
+        inside(&s, 4);
+        assert_eq!(s.lines, 4, "the budget is used up, not once a paragraph");
+        let many = "line\n".repeat(50);
+        assert_eq!(block(&many, 4, Flow::Paragraphs).lines, 4);
+    }
+
+    #[test]
+    fn a_gap_is_one_gap_however_many_blank_lines() {
+        let a = block("one\n\n\n\n\n\ntwo", 4, Flow::Paragraphs);
+        let b = block("one\n\ntwo", 4, Flow::Paragraphs);
+        assert_eq!(a.height, b.height);
+        assert_eq!(a.lines, 2);
+        let flat = block("one\n\n\n\ntwo", 4, Flow::Flat);
+        assert_eq!(flat.lines, 1, "flat folds the breaks into spaces");
+    }
+
+    #[test]
+    fn short_text_is_not_cut() {
+        let s = block("A short line.", 2, Flow::Flat);
+        let one = Text::new(256).shape("A short line.", 20.0, 400, None, 1);
+        assert_eq!(s.lines, 1);
+        assert_eq!(s.glyphs.len(), one.glyphs.len());
+    }
+
+    #[test]
+    fn a_text_that_fills_the_last_line_exactly_ends_with_an_ellipsis_when_more_follows() {
+        let with_more = block("alpha\nbeta\ngamma", 2, Flow::Paragraphs);
+        let without = block("alpha\nbeta", 2, Flow::Paragraphs);
+        assert_eq!(with_more.lines, 2);
+        assert_eq!(with_more.glyphs.len(), without.glyphs.len() + 1);
+    }
+
+    #[test]
+    fn a_long_unbroken_word_or_url_breaks_inside_the_width() {
+        let word = "x".repeat(400);
+        inside(&block(&word, 2, Flow::Flat), 2);
+        let url = format!("https://example.com/{}", "a/b?c=d&".repeat(60));
+        inside(&block(&url, 3, Flow::Paragraphs), 3);
+    }
+
+    #[test]
+    fn emoji_right_to_left_and_ten_thousand_characters_stay_inside() {
+        inside(&block(&"\u{1F600}".repeat(500), 2, Flow::Flat), 2);
+        inside(
+            &block(
+                &"\u{05E9}\u{05DC}\u{05D5}\u{05DD} \u{0645}\u{0631}\u{062D}\u{0628}\u{0627} "
+                    .repeat(300),
+                2,
+                Flow::Flat,
+            ),
+            2,
+        );
+        inside(&block(&"word ".repeat(2000), 2, Flow::Flat), 2);
+        inside(
+            &block(&"line of text\n\n".repeat(700), 4, Flow::Paragraphs),
+            4,
+        );
+    }
+
+    #[test]
+    fn empty_and_blank_text_is_an_empty_block() {
+        for t in ["", "   ", "\n\n\n", "\t \n"] {
+            let s = block(t, 2, Flow::Paragraphs);
+            assert_eq!((s.lines, s.glyphs.len(), s.height), (0, 0, 0.0));
+        }
+    }
+
+    #[test]
+    fn normalising_drops_controls_and_bounds_the_length() {
+        let g = normalise("a\u{0}b\u{7}  c\r\n\r\nd", Flow::Paragraphs);
+        assert_eq!(
+            g,
+            vec![Some("ab c".to_string()), None, Some("d".to_string())]
+        );
+        let long = normalise(&"y".repeat(10_000), Flow::Flat);
+        assert_eq!(long[0].as_ref().unwrap().len(), MAX_CHARS);
+    }
+
+    #[test]
+    fn plain_shape_with_lines_is_a_block() {
+        let s = Text::new(256).shape(CHAPTERS, 20.0, 400, Some(500.0), 3);
+        inside(&s, 3);
     }
 }

@@ -438,8 +438,15 @@ impl App {
         }
         y += 36.0 + 16.0;
         if !item.overview.is_empty() {
-            let ov: String = item.overview.chars().take(700).collect();
-            let sh = t.shape(&ov, BODY * s, 400, Some(tw * s), if series { 3 } else { 4 });
+            let lines = if series { 3 } else { 4 };
+            let sh = t.shape_block(
+                &item.overview,
+                BODY * s,
+                400,
+                Some(tw * s),
+                lines,
+                crate::text::Flow::Paragraphs,
+            );
             t.draw(g, &sh, x0 * s, y * s, TEXT);
             y += sh.height / s + 24.0;
         }

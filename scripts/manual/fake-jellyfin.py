@@ -5,7 +5,7 @@ With a certificate and key it serves https.
 Writes its port to DIR/port and each request line to DIR/log. Quick Connect stays
 pending until DIR/approve exists. The password sign-in takes jellyfan / secret. Quick
 Connect is off when DIR/no-qc exists. A session counts as ended
-when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. DIR/long-overview gives every item a 40-paragraph overview. Playback: PlaybackInfo answers with one direct-play source (two audio
+when DIR/expire exists. DIR/resume-progress gives the Continue Watching items a saved position. DIR/slow-items delays /Items by 3 s, DIR/empty-items makes it list nothing. DIR/long-overview gives every item a 40-paragraph overview; DIR/chapters-overview gives every item a podcast overview with an all-caps first line, quotes, blank lines and a chapter list of timestamps. Playback: PlaybackInfo answers with one direct-play source (two audio
 and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream serves with
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; with a count, every ninth title has no poster and every eleventh a square one; paged with
@@ -63,9 +63,14 @@ def png(r, g, b, w=400, h=600):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+CHAPTERS = ("ACTION BUTTON PICTURES PRESENTS LOS ANGELES NOIRE\n\n\"Boy that steak has seen better days.\"\n\n. . . And we can commit disrespect in our griefs!\n\n"
+            + "".join("%02d:%02d:%02d - %s\n" % (n * 1370 // 3600, n * 1370 // 60 % 60, n * 1370 % 60, t) for n, t in enumerate(
+                ["Overture", "Introduction", "Act one", "Episode #7", "Episode #8", "Episode #9", "Episode #10", "Epilogue", "Credits", "Outtakes"] * 4)))
+
+
 def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie"):
     d = {"Id": i, "Name": name, "IsFolder": folder, "Type": kind,
-         "Overview": (("A film, " + name + ", told in a few sentences so the page has something to show.\n\n") * 40 if os.path.exists(os.path.join(d_dir, "long-overview")) else ("A film, " + name + ", told in a few sentences so the page has something to show. ") * 3)}
+         "Overview": (CHAPTERS if os.path.exists(os.path.join(d_dir, "chapters-overview")) else ("A film, " + name + ", told in a few sentences so the page has something to show.\n\n") * 40 if os.path.exists(os.path.join(d_dir, "long-overview")) else ("A film, " + name + ", told in a few sentences so the page has something to show. ") * 3)}
     if year:
         d["ProductionYear"] = year
     if mins:
