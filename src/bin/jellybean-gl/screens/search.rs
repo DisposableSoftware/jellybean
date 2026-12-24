@@ -1,4 +1,4 @@
-//! Search (`GL-42`, `BRW-10`): one text field and the results below it. The query runs
+//! Search (`GL-52`, `BRW-10`): one text field and the results below it. The query runs
 //! once, 400 ms after the last change, and an older answer never replaces a newer one.
 
 use super::{Out, Page, steam_hint};

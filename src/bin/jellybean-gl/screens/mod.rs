@@ -1,6 +1,6 @@
 //! Screens that sit on top of home and take text: search, add server, sign-in. A `Page` owns
 //! its state and draws with the app's renderer; the app routes input to it while it is up
-//! (`GL-40` to `GL-45`).
+//! (`GL-50` to `GL-55`).
 
 pub mod search;
 pub mod signin;
@@ -97,7 +97,7 @@ pub enum Start {
     Page(Box<dyn Page>),
 }
 
-/// The first screen from what is saved (`GL-45`, `ACCT-19`): the server in use, its home or,
+/// The first screen from what is saved (`GL-55`, `ACCT-19`): the server in use, its home or,
 /// without a session, its sign-in; with no server, `Add server`.
 pub fn start(shared: &Rc<Shared>) -> Start {
     let server = shared.accounts.borrow().in_use().cloned();
@@ -109,7 +109,7 @@ pub fn start(shared: &Rc<Shared>) -> Start {
 }
 
 /// A `401` on the server in use: the token is dropped and sign-in is the only screen
-/// (`ACCT-12`, `GL-45`).
+/// (`ACCT-12`, `GL-55`).
 pub fn session_ended(app: &mut App) {
     let Some(shared) = app.shared.clone() else {
         return;
@@ -231,7 +231,7 @@ impl App {
         self.page.as_ref().map(|p| p.desc()).unwrap_or_default()
     }
 
-    /// Whether typed text goes to a field now (`GL-41`).
+    /// Whether typed text goes to a field now (`GL-51`).
     pub fn wants_text(&mut self) -> bool {
         self.page_active()
             && self.quit_card.is_none()
@@ -297,7 +297,7 @@ impl App {
     }
 }
 
-/// The hint under a focused field in Game Mode (`GL-41`), or nothing.
+/// The hint under a focused field in Game Mode (`GL-51`), or nothing.
 pub fn steam_hint() -> Option<&'static str> {
     crate::widgets::textfield::steam_hint(&|k| std::env::var(k).ok())
 }

@@ -42,7 +42,7 @@ pub struct Data {
     pub lib_requested: HashSet<u64>,
     pub lib_gen: u32,
     pub play: Option<Result<jellybean::jellyfin::PlayInfo, String>>,
-    /// A `401`: the token is dropped and sign-in opens (`GL-45`).
+    /// A `401`: the token is dropped and sign-in opens (`GL-55`).
     pub session_ended: bool,
 }
 
@@ -188,7 +188,7 @@ pub struct App {
     /// The quit card: `Some(0)` Stay, `Some(1)` Quit (`GL-15`).
     pub quit_card: Option<usize>,
     pub hud: Hud,
-    /// A screen on top of home that takes text: search, add server, sign-in (`GL-40` to `GL-45`).
+    /// A screen on top of home that takes text: search, add server, sign-in (`GL-50` to `GL-55`).
     pub page: Option<Box<dyn crate::screens::Page>>,
     pub shared: Option<Rc<crate::screens::Shared>>,
     pending_reports: Rc<std::cell::Cell<u32>>,
@@ -211,7 +211,7 @@ pub fn home_error_line(e: &jellybean::jellyfin::Error, who: &str) -> String {
     e.describe(who)
 }
 
-/// The first card of the Libraries row (`GL-42`).
+/// The first card of the Libraries row (`GL-52`).
 fn search_card() -> Item {
     Item {
         id: "search".into(),
@@ -326,7 +326,7 @@ impl App {
         }
     }
 
-    /// An app that starts on a page, with no home to load: add server or sign-in (`GL-45`).
+    /// An app that starts on a page, with no home to load: add server or sign-in (`GL-55`).
     pub fn first_page(
         srv: Srv,
         page: Box<dyn crate::screens::Page>,

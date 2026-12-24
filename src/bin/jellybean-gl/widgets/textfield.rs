@@ -1,4 +1,4 @@
-//! The text field (`GL-40`, `GL-41`): the text, a caret, an optional selection, the input
+//! The text field (`GL-50`, `GL-51`): the text, a caret, an optional selection, the input
 //! method's composition, and its drawing. It edits by clusters (a base character with its
 //! combining marks, an emoji with its joiners) so the caret and Backspace never split one.
 
@@ -28,7 +28,7 @@ pub enum EditKey {
 }
 
 /// The editing key `keycode` with `mods` stands for, if it is one. These keys never reach
-/// the shortcut table while a field has focus (`GL-41`).
+/// the shortcut table while a field has focus (`GL-51`).
 pub fn edit_key(key: Option<Keycode>, mods: Mod) -> Option<EditKey> {
     let ctrl = mods.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD);
     let shift = mods.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
@@ -49,7 +49,7 @@ pub fn edit_key(key: Option<Keycode>, mods: Mod) -> Option<EditKey> {
 }
 
 /// True for the keys a focused field leaves to the shortcut table: moving off the field,
-/// accepting and going back. Every other key either edits or types (`GL-41`).
+/// accepting and going back. Every other key either edits or types (`GL-51`).
 pub fn navigation_key(key: Option<Keycode>) -> bool {
     matches!(
         key,
@@ -65,7 +65,7 @@ pub fn navigation_key(key: Option<Keycode>) -> bool {
     )
 }
 
-/// The line under a focused field in Game Mode (`GL-41`).
+/// The line under a focused field in Game Mode (`GL-51`).
 pub fn steam_hint(env: &dyn Fn(&str) -> Option<String>) -> Option<&'static str> {
     env("SteamGameId")
         .filter(|v| !v.is_empty())

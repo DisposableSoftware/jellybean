@@ -1,4 +1,4 @@
-//! Add server and sign-in (`GL-43`, `GL-44`, `GL-45`): the discovery list, the address field,
+//! Add server and sign-in (`GL-53`, `GL-54`, `GL-55`): the discovery list, the address field,
 //! Quick Connect and the password form, drawn with the app's renderer.
 
 use super::{Out, Page, Shared, steam_hint};
