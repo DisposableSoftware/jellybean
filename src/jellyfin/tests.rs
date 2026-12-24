@@ -951,3 +951,67 @@ fn subtitles_are_searched_and_downloaded_by_item_and_language() {
     assert!(!a.manages_subtitles && a.is_admin);
     assert!(parse_account(&serde_json::json!({})).manages_subtitles);
 }
+
+fn person(id: &str, kind: &str, role: &str) -> Person {
+    Person {
+        id: id.into(),
+        name: id.into(),
+        role: role.into(),
+        kind: kind.into(),
+        image_tag: None,
+    }
+}
+
+#[test]
+fn people_are_read_from_the_item() {
+    let v = serde_json::json!({"People": [
+        {"Name": "A", "Id": "a", "Role": "Ripley", "Type": "Actor", "PrimaryImageTag": "t1"},
+        {"Name": "B", "Id": "b", "Type": "Director", "PrimaryImageTag": ""},
+        {"Name": "no id"}]});
+    let p = parse_people(&v);
+    assert_eq!(p.len(), 2);
+    assert_eq!(p[0].image_tag.as_deref(), Some("t1"));
+    assert_eq!(p[1].image_tag, None, "an empty tag is no image");
+    assert_eq!(p[0].caption(), "Ripley");
+    assert_eq!(p[1].caption(), "Director", "no role: the kind");
+    assert!(parse_people(&serde_json::json!({})).is_empty());
+}
+
+#[test]
+fn the_cast_is_directors_writers_actors_then_the_rest_once_each() {
+    let ordered = order_cast(vec![
+        person("p1", "Producer", ""),
+        person("a1", "Actor", "X"),
+        person("w1", "Writer", ""),
+        person("a2", "GuestStar", "Y"),
+        person("d1", "Director", ""),
+        person("w1", "Writer", ""),
+        person("d1", "Writer", ""),
+        person("a3", "Actor", "Z"),
+    ]);
+    let ids: Vec<_> = ordered.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["d1", "w1", "a1", "a2", "a3", "p1"]);
+    let many: Vec<_> = (0..250)
+        .map(|n| person(&format!("x{n}"), "Actor", ""))
+        .collect();
+    assert_eq!(order_cast(many).len(), CAST_LIMIT);
+}
+
+#[test]
+fn a_person_has_a_life_line_and_a_titles_request() {
+    let v = serde_json::json!({"Id": "p", "Name": "N", "Overview": "bio",
+        "PremiereDate": "1937-11-30T00:00:00.0000000Z", "EndDate": "2016-01-02T00:00:00Z",
+        "ProductionLocations": ["Tyne and Wear, England"], "ImageTags": {"Primary": "x"}});
+    let p = parse_person(&v).unwrap();
+    assert_eq!(
+        p.life_line(),
+        "Born 1937 in Tyne and Wear, England  ·  Died 2016"
+    );
+    assert_eq!(p.image_tag.as_deref(), Some("x"));
+    let bare = parse_person(&serde_json::json!({"Id": "p", "Name": "N"})).unwrap();
+    assert_eq!(bare.life_line(), "");
+    assert_eq!(
+        person_titles_path("U1", "p-1", 100),
+        "/Items?userId=U1&personIds=p-1&recursive=true&includeItemTypes=Movie,Series&sortBy=PremiereDate,SortName&sortOrder=Descending&startIndex=100&limit=100&fields=Overview"
+    );
+}

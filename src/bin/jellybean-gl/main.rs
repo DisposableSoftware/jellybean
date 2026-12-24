@@ -10,6 +10,7 @@ mod images;
 mod input;
 mod listcard;
 mod nav;
+mod person;
 mod picker;
 mod player;
 mod playinfo;

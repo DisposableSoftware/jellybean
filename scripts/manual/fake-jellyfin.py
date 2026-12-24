@@ -10,6 +10,7 @@ and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream 
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; with a count, every ninth title has no poster and every eleventh a square one; paged with
 startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/boxset adds a BoxSet, box1, first in the plain library list (it holds six titles); sort, filters and name ranges work with DIR/count; POST /UserItems/<id>/UserData writes DIR/removed-<id>, which takes the item out of Continue Watching. DIR/extra-rows makes Next Up and Latest answer with titles.
+People (`GL-100` to `GL-103`): items answer GET /Items/<id> with a People list (a producer, an actor with a long role, a writer and a director, two with no image; t6 has none), DIR/many-cast makes it 40 people; person ids (pd1 director, pw1 writer, pa1 to pa3 actors, pp1 producer, pm0.. the long cast) answer GET /Items/<id> as a Person (birth, place, overview; DIR/long-bio makes the overview 40 paragraphs); GET /Items?personIds= pages their titles (pa1 has 130, pp1 none), newest first.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
 Remote subtitles (`PLAY-14` to `PLAY-17`): RemoteSearch answers three results (flags: no-subtitle-mgmt and non-admin change /Users/Me Policy; no-provider answers an empty list, search-403 and search-fail refuse, download-fail refuses the download; slow-refresh keeps the new file out of the first PlaybackInfo after a download; save-off turns SaveSubtitlesWithMedia off in /Library/VirtualFolders). A download adds an external stream (index 5, ...) to PlaybackInfo and serves it at its DeliveryUrl.
 drop-now (a stream request is cut at once and a running one at its next chunk; remove the file to let streams through), transcode (PlaybackInfo
@@ -40,6 +41,61 @@ def episode(sid, n_season, e):
 
 def all_episodes(sid):
     return [episode(sid, n + 1, e) for n, (_, _, eps) in enumerate(SERIES[sid][1]) for e in eps]
+
+
+PEOPLE = {"pd1": ("Ridley Scott", True, "1937-11-30", "South Shields, England", 18),
+          "pw1": ("Dan O'Bannon", False, "1946-09-30", "St. Louis, Missouri, USA", 5),
+          "pa1": ("Sigourney Weaver", True, "1949-10-08", "New York City, New York, USA", 130),
+          "pa2": ("Tom Skerritt", False, None, "", 3),
+          "pa3": ("Veronica Cartwright Of A Name That Is Far Too Long For One Line", True, "1949-04-20", "Bristol, England", 1),
+          "pp1": ("Gordon Carroll", False, "1928-01-01", "", 0)}
+for n in range(40):
+    PEOPLE["pm%d" % n] = ("Cast Member %02d" % n, n % 2 == 0, None, "", n % 4)
+BIO = "She is known for many roles, and this is a few sentences of her life so the page has text to show. "
+
+
+def person_item(i):
+    name, img, born, place, _ = PEOPLE[i]
+    bio = (BIO * 3) if not os.path.exists(os.path.join(d_dir, "long-bio")) else ("A long paragraph of the biography of " + name + ". " + BIO * 4 + "\n\n") * 40
+    p = {"Id": i, "Name": name, "Type": "Person", "Overview": bio, "IsFolder": False}
+    if born:
+        p["PremiereDate"] = born + "T00:00:00.0000000Z"
+    if i == "pw1":
+        p["EndDate"] = "2009-12-17T00:00:00.0000000Z"
+    if place:
+        p["ProductionLocations"] = [place]
+    if img:
+        p["ImageTags"] = {"Primary": "tag"}
+    return p
+
+
+def people_of(i):
+    if i == "t6":
+        return []
+    if os.path.exists(os.path.join(d_dir, "many-cast")):
+        return [{"Id": "pm%d" % n, "Name": PEOPLE["pm%d" % n][0], "Type": "Actor" if n else "Director",
+                 "Role": "Role number %d of the long cast" % n if n % 3 else "",
+                 **({"PrimaryImageTag": "tag"} if PEOPLE["pm%d" % n][1] else {})} for n in range(40)]
+    def entry(pid, kind, role=""):
+        e = {"Id": pid, "Name": PEOPLE[pid][0], "Type": kind}
+        if role:
+            e["Role"] = role
+        if PEOPLE[pid][1]:
+            e["PrimaryImageTag"] = "tag"
+        return e
+    return [entry("pp1", "Producer"), entry("pa1", "Actor", "Ripley"), entry("pa2", "Actor", "Dallas"),
+            entry("pa3", "Actor", "Lambert, a role with a name far too long for the card"),
+            entry("pw1", "Writer"), entry("pd1", "Director"), entry("pd1", "Writer")]
+
+
+def person_titles(pid):
+    total = PEOPLE[pid][4]
+    out = []
+    for n in range(total):
+        t, y, m = TITLES[n % len(TITLES)]
+        out.append((n, t if total <= len(TITLES) else "%s %03d" % (t, n), y, m))
+    out.sort(key=lambda e: (e[2], e[1].lower()), reverse=True)
+    return out
 
 
 NO_BACKDROP = {"t2", "t5"}
@@ -226,6 +282,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {"Items": [], "TotalRecordCount": 0})
             elif os.path.exists(os.path.join(d, "fail-items")):
                 self.reply(500)
+            elif "personIds=" in self.path:
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                pid = q["personIds"][0]
+                names = person_titles(pid) if pid in PEOPLE else []
+                start = int(q.get("startIndex", ["0"])[0])
+                limit = int(q.get("limit", ["100"])[0])
+                items = [item("t%d" % n, name, y, m) for n, name, y, m in names[start:start + limit]]
+                self.reply(200, {"Items": items, "TotalRecordCount": len(names), "StartIndex": start})
             elif "searchTerm=" in self.path:
                 term = urllib.parse.unquote(self.path.split("searchTerm=")[1].split("&")[0]).lower()
                 found = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES) if term in t.lower()]
@@ -302,6 +366,21 @@ class H(http.server.BaseHTTPRequestHandler):
             elif os.path.exists(flag):
                 os.remove(flag)
             self.reply(200, {})
+        elif re.fullmatch(r"/Items/[^/]+", p):
+            i = p.split("/")[2]
+            if i in PEOPLE:
+                self.reply(200, person_item(i))
+            else:
+                found = [e for sid in SERIES for e in all_episodes(sid) if e["Id"] == i]
+                if found:
+                    it = found[0]
+                elif i in SERIES:
+                    it = item(i, SERIES[i][0], folder=True, kind="Series")
+                else:
+                    t, y, m = TITLES[int(i[1:]) % len(TITLES)]
+                    it = item(i, t, y, m)
+                it["People"] = people_of(i)
+                self.reply(200, it)
         elif p.startswith("/Items/") and p.endswith("/Images/Primary"):
             n = sum(p.encode()) % 7
             tid = p.split("/")[2]

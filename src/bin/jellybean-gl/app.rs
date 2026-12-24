@@ -152,6 +152,7 @@ pub enum Screen {
     Library,
     Player,
     Title,
+    Person,
 }
 
 pub struct Lib {
@@ -184,6 +185,9 @@ pub struct App {
     pub screen: Screen,
     pub player: Option<Player>,
     pub title: Option<crate::title::Title>,
+    pub person: Option<crate::person::PersonPage>,
+    /// The pages under the one on screen: a title or person page that `back` returns to (`GL-103`).
+    pub trail: Vec<crate::person::Frame>,
     pub steps: crate::episodes::Steps,
     pub images: Images,
     pub focus_since: Instant,
@@ -324,6 +328,8 @@ impl App {
             screen: Screen::Home,
             player: None,
             title: None,
+            person: None,
+            trail: Vec::new(),
             steps: Default::default(),
             images,
             focus_since: Instant::now(),
@@ -477,6 +483,7 @@ impl App {
         }
         self.quit |= self.upd.restart;
         self.update_title();
+        self.update_person();
         self.shell_poll();
         if self.home.is_none() {
             let d = self.data.borrow();
@@ -656,7 +663,7 @@ impl App {
                 }
                 self.data.borrow().lib_items.get(l.card)?.clone()
             }
-            Screen::Player | Screen::Title => None,
+            Screen::Player | Screen::Title | Screen::Person => None,
         }
     }
 
@@ -737,6 +744,7 @@ impl App {
             Screen::Home => self.act_home(a),
             Screen::Library => self.act_library(a),
             Screen::Title => self.act_title(a),
+            Screen::Person => self.act_person(a),
         }
         perf::mark("focus", &self.focus_desc());
     }
@@ -797,6 +805,7 @@ impl App {
             }),
             Screen::Player => "player".to_owned(),
             Screen::Title => self.title_focus_desc(),
+            Screen::Person => self.person_focus_desc(),
         }
     }
 
@@ -1093,6 +1102,7 @@ impl App {
             Screen::Home => self.draw_home(gfx, text, s, w, h),
             Screen::Library => self.draw_library(gfx, text, s, w, h),
             Screen::Title => self.draw_title(gfx, text, s, w, h),
+            Screen::Person => self.draw_person(gfx, text, s, w, h),
             Screen::Player => {
                 if let Some(p) = &mut self.player {
                     p.draw(gfx, text, s, w, h, self.width, self.height);
