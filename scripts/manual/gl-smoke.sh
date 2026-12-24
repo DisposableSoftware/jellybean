@@ -20,6 +20,6 @@ wait_ev library_content; sleep 2
 shot "$OUT/gl-library.png"
 gkeys -k Down -k Down -k Down; sleep 0.5
 shot "$OUT/gl-library-scrolled.png"
-echo "shots in $OUT"; cp "$OUT"/*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
+echo "shots in $OUT"
 cat "$T/app.log" | head -20
 exit $FAILS

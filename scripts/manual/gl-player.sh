@@ -32,7 +32,6 @@ check "a pause is reported as progress (GL-17)" yes "$(grep -q "POST /Sessions/P
 shot "$OUT/gl-player-paused.png"
 gkeys -k Escape; sleep 1
 shot "$OUT/gl-player-back.png"
-cp "$OUT"/gl-player*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 echo "renderer: $(grep " gl " "$LOGF" | cut -d" " -f3-)"
 echo "--- app.log"; grep -vE "^AV:|MESA|pci id" "$T/app.log" | sed -n "100,400p"; echo "--- perf"; grep -v " frame \| sample " "$LOGF" | tail -30; cat "$FAKE/log" | tail -8
 exit $FAILS

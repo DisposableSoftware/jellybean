@@ -69,7 +69,7 @@ gkeys -k Escape; sleep 1
 check "back from the page returns to home" "home 0 0" "$(focus)"
 
 echo "== next and previous (GL-45)"
-gkeys -k Down -k Down -k Down -k Return; wait_ev library_content; sleep 1
+gkeys -k Down -k Down -k Down -k Right -k Return; wait_ev library_content; sleep 1
 check "the first library is open" "library card 0 top 0" "$(focus)"
 gkeys -k Down -k Down; gkeys -k Right -k Right -k Right -k Right -k Right
 check "Severance is focused" "library card 19 top 1" "$(focus)"
@@ -95,5 +95,4 @@ c=$(asks 'GET /Videos/')
 gkeys n; sleep 2
 check "next on the last episode does nothing (GL-45)" "$c" "$(asks 'GET /Videos/')"
 check "and the player stays open" 1 "$(win_count)"
-cp "$OUT"/gl-tracks*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

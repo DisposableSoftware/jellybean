@@ -351,6 +351,7 @@ impl App {
                 let shared = self.shared_synced();
                 self.shell.page_over = true;
                 self.page = Some(Box::new(super::signin::AddServer::new(shared).over_list()));
+                self.mark_page();
             }
             Effect::SignIn(id) => {
                 let shared = self.shared_synced();
@@ -360,6 +361,7 @@ impl App {
                     self.page = Some(Box::new(
                         super::signin::SignIn::new(shared, server, "", false).over_list(),
                     ));
+                    self.mark_page();
                 }
             }
             Effect::Write {
@@ -447,6 +449,12 @@ impl App {
         *self = next;
     }
 
+    fn mark_page(&self) {
+        if let Some(p) = &self.page {
+            crate::perf::mark("page", &p.desc());
+        }
+    }
+
     /// The pages' copy of `accounts.ini`, read again: the list changes the file behind it.
     fn shared_synced(&mut self) -> Rc<super::Shared> {
         let shared = self.shared.get_or_insert_with(super::Shared::load).clone();
@@ -470,6 +478,7 @@ impl App {
             Some(s) => Box::new(super::signin::SignIn::new(shared, s, line, true)),
             None => Box::new(super::signin::AddServer::new(shared)),
         });
+        self.mark_page();
     }
 
     /// What finished in the background: account changes and `config.ini` writes.

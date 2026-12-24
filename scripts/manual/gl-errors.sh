@@ -59,5 +59,4 @@ check "the quit card quit (GL-15)" 0 "$(win_count)"
 LINE=$(tail -1 "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null)
 echo "$LINE"
 check "gl-perf.log has the session's numbers (GL-19)" yes "$(grep -q 'interval_p50=' <<<"$LINE" && grep -q 'renderer=' <<<"$LINE" && echo yes)"
-cp "$OUT"/gl-error*.png "$OUT"/gl-hud.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

@@ -693,7 +693,7 @@ impl App {
         if self.upd.open && self.quit_card.is_none() && self.upd.act(a, false) {
             return;
         }
-        if !self.page_on_top() && self.shell_act(a) {
+        if !self.page_over_shell() && self.shell_act(a) {
             perf::mark("focus", &self.focus_desc());
             return;
         }
@@ -764,7 +764,7 @@ impl App {
 
     /// Where the focus is, for the perf log and the scripts that read it.
     fn focus_desc(&self) -> String {
-        if !self.page_on_top()
+        if !self.page_over_shell()
             && let Some(d) = self.shell.describe()
         {
             return d;
@@ -1070,7 +1070,7 @@ impl App {
             self.height,
             if video { None } else { Some(BASE) },
         );
-        let shell_drawn = !self.page_on_top() && self.draw_shell(gfx, text, s, w, h);
+        let shell_drawn = !self.page_over_shell() && self.draw_shell(gfx, text, s, w, h);
         match self.screen {
             _ if shell_drawn => {}
             Screen::Home if self.page_active() => self.page_draw(gfx, text, s, w, h),

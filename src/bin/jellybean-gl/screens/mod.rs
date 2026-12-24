@@ -167,6 +167,11 @@ impl App {
         self.page_active() && (!self.shell.active() || self.shell.page_over)
     }
 
+    /// A page opened from the server list is over it: the list gets no input and no frame.
+    pub fn page_over_shell(&self) -> bool {
+        self.page_active() && self.shell.page_over
+    }
+
     fn apply_out(&mut self, out: Out) {
         self.dirty = true;
         self.focus_since = Instant::now();

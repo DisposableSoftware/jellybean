@@ -48,5 +48,4 @@ gkeys -k Escape; sleep 1.5
 check "back from the player returns to the page" "title button 0" "$(focus)"
 gkeys -k Escape; sleep 0.6
 check "and back to home" "home 1 1" "$(focus)"
-cp "$OUT"/gl-title*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

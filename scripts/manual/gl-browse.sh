@@ -45,5 +45,4 @@ shot "$OUT/gl-browse-after.png"
 awk '$2=="key_to_frame"{print $3}' "$LOGF" | sort -n >"$T/k2f"; n=$(wc -l <"$T/k2f")
 echo "key_to_frame n=$n median=$(awk -v n=$n 'NR==int((n+1)/2){print}' "$T/k2f") p95=$(awk -v n=$n 'NR==int(n*0.95)+1{print}' "$T/k2f") max=$(tail -1 "$T/k2f")"
 gkeys -k Escape; check "back returns to home, to the library it came from" "home 3 3" "$(focus)"
-cp "$OUT"/gl-browse*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

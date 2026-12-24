@@ -80,5 +80,4 @@ check "a 401 drops the token (GL-55)" no "$(grep -q 'token=' "$ACC" && echo yes 
 check "and opens sign-in as the only screen" "sign in" "$(last page | cut -d' ' -f1-2)"
 gkeys -k Escape; sleep 0.5
 check "back there is the quit card" "quit card 0" "$(last focus)"
-cp "$OUT"/gl-signin-*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

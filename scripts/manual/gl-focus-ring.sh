@@ -63,5 +63,4 @@ gkeys -k Down -k Down -k Down; sleep 0.8
 shot "$OUT/gl-ring-grid-scrolled.png"
 R=$(ring "$OUT/gl-ring-grid-scrolled.png"); echo "grid scrolled: $R"
 check "after a row-snapped scroll the outline is still whole (GL-10)" ok "${R%% *}"
-cp "$OUT"/gl-ring*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

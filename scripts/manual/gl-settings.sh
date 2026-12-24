@@ -15,6 +15,7 @@ ACC=$T/state/jellybean/accounts.ini
 printf '# my own notes\n[window]\nwidth = 1280\nheight = 720\n\n[playback]\n# keep this comment\nmystery = 42\n' >"$CONF"
 printf '[device]\nid=gldevice\nlast=s1\n\n[server s1]\nname=Fake Jelly\naddress=http://127.0.0.1:%s\nuser-name=jellyfan\nuser-id=U1\ntoken=TOK\n\n[server s2]\nname=Second Jelly\naddress=http://127.0.0.1:%s\nuser-name=other\nuser-id=U1\ntoken=TOK\n\n[server s3]\nname=Third Jelly\naddress=http://127.0.0.1:1\n' "$PORT" "$PORT" >"$ACC"
 focus() { awk '$2=="focus"' "$LOGF" | tail -1 | cut -d' ' -f3-; }
+last() { awk -v n="$1" '$2==n{$1="";$2="";print}' "$LOGF" | tail -1 | sed 's/^ *//'; }
 wait_focus() { for _ in $(seq 30); do [ "$(focus)" = "$1" ] && return 0; sleep 0.2; done; return 1; }
 checkf() { wait_focus "$2"; check "$1" "$2" "$(focus)"; }
 
@@ -68,10 +69,15 @@ gkeys -k Escape; sleep 0.3
 # a server without a session, and Add server
 gkeys -k o -k Down -k Down -k Return; sleep 0.4
 gkeys -k Down -k Down -k Return; sleep 0.5
-checkf "accept on a signed-out server says so (ACCT-2)" "servers Third Jelly"
-shot "$OUT/gls-9-not-yet.png"
-gkeys -k Down -k Return; sleep 0.4
+check "accept on a signed-out server opens its sign-in over the list (ACCT-2, GL-70)" "sign in" "$(last page | cut -d' ' -f1-2)"
+shot "$OUT/gls-9-sign-in.png"
+gkeys -k Escape; sleep 0.5
+checkf "back returns to the list (ACCT-1)" "servers Third Jelly"
+gkeys -k Down -k Return; sleep 0.6
+check "Add server opens Add server over the list (GL-70)" "add server" "$(last page | cut -d' ' -f1-2)"
 shot "$OUT/gls-10-add-server.png"
+gkeys -k Escape; sleep 0.5
+checkf "back returns to the list (ACCT-1)" "servers Add server"
 gkeys -k Up -k Up -k o; checkf "options on a server (ACCT-3)" "card Server Sign out"
 shot "$OUT/gls-11-server-options.png"
 gkeys -k Down -k Return; checkf "Remove asks with Keep focused (ACCT-3)" "card Remove Second Jelly? Keep"
@@ -80,13 +86,17 @@ gkeys -k Return; sleep 0.4
 check "Keep keeps the server (ACCT-3)" 1 "$(grep -c 'name=Second Jelly' "$ACC")"
 gkeys -k o -k Down -k Return -k Right -k Return; sleep 1
 check "Remove drops the server (ACCT-3)" 0 "$(grep -c 'name=Second Jelly' "$ACC")"
-gkeys -k Up -k Up; gkeys -k o -k Return; sleep 1
+check "removing the server in use opens Add server as the only screen (GL-70)" "add server" "$(last page | cut -d' ' -f1-2)"
+gkeys -k Down -k Return; checkf "Switch server on that first screen opens the list (ACCT-22)" "servers Fake Jelly"
+gkeys -k o -k Return; sleep 1
 check "Sign out calls the server (ACCT-3)" yes "$(grep -q 'POST /Sessions/Logout' "$FAKE/log" && echo yes)"
 check "and drops the token (ACCT-3, ACCT-4)" 0 "$(grep -c 'token=TOK' "$ACC")"
 shot "$OUT/gls-13-after.png"
+check "signing out of the server in use opens its sign-in as the only screen (GL-70)" "sign in" "$(last page | cut -d' ' -f1-2)"
 gkeys -k Escape; sleep 0.5
-gkeys -k Escape; sleep 1.2
-check "back on the signed-out panel quits (GL-21)" 0 "$(win_count)"
+checkf "back there is the quit card (ACCT-12)" "quit card 0"
+gkeys -k Right -k Return; sleep 1.2
+check "Quit quits" 0 "$(win_count)"
 
 # the error panel (ACCT-21): the server is gone
 kill "$FPID"; wait "$FPID" 2>/dev/null; FPID=
@@ -114,5 +124,4 @@ gkeys -k Right; sleep 0.5
 shot "$OUT/gls-16-readonly.png"
 check "a symlinked config.ini is not written (SET-6)" 1 "$(grep -c '^max_bitrate = 2$' "$T/real.ini")"
 gkeys -k Escape; gkeys -k Escape; sleep 1
-cp "$OUT"/gls-*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

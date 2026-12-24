@@ -26,5 +26,4 @@ check "B goes back to home" "home 3 1" "${F[9]:-}"
 check "the left stick held down repeats Down (GL-6)" yes "$([ "${#F[@]}" -ge 12 ] && echo yes)"
 cp "$LOGF" "${KEEP:-$OUT}/gl-input.log"
 shot "$OUT/gl-input.png"
-cp "$OUT"/gl-input.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

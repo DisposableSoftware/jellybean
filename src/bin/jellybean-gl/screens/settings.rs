@@ -560,6 +560,45 @@ mod tests {
     }
 
     #[test]
+    fn the_update_row_is_under_updates_and_opens_the_update_screen() {
+        let acct = |update| Account {
+            can_sign_out: false,
+            update,
+        };
+        let mut st = State::with(
+            rows(&live0(), &acct(Some(("Update to 9.9.9".into(), true)))),
+            Ok(()),
+        );
+        let at = st
+            .rows
+            .iter()
+            .position(|r| matches!(r, Row::Update(_)))
+            .expect("the row");
+        assert!(matches!(st.rows[at - 1], Row::Pick { key: "check", .. }));
+        assert!(matches!(st.rows[at + 1], Row::Head("Account")));
+        st.focus = at;
+        assert_eq!(st.act(Action::Accept), Effect::OpenUpdate);
+        let line = rows(&live0(), &acct(Some(("Checking\u{2026}".into(), false))));
+        assert!(
+            line.iter()
+                .any(|r| matches!(r, Row::Info(t) if t == "Checking\u{2026}"))
+        );
+        let none = rows(&live0(), &acct(None));
+        assert!(!none.iter().any(|r| matches!(r, Row::Update(_))));
+    }
+
+    #[test]
+    fn the_track_choice_reads_the_live_settings() {
+        apply_live("audio_language", "fra");
+        apply_live("subtitle_language", "deu");
+        apply_live("subtitles", "always");
+        let p = track_prefs();
+        assert_eq!(p.audio_language, "fra");
+        assert_eq!(p.subtitle_language, "deu");
+        assert_eq!(p.subtitles, SubtitleMode::Always);
+    }
+
+    #[test]
     fn rows_are_at_least_64_px_and_text_at_least_20() {
         const { assert!(ui::ROW_H >= 64.0) };
         const { assert!(BODY >= 20.0) };

@@ -45,7 +45,8 @@ shot "$OUT/gl-text-grid.png"
 gkeys -k Up; sleep 0.3
 check "up from the first row returns to the field" "search field" "$(focus)"
 gkeys -k Down -k Return; sleep 1.5
-check "accept on a result opens it (a series opens its episodes)" yes "$(grep -q 'GET /Shows/s1/Episodes' "$FAKE/log" && echo yes)"
+check "accept on a result opens it: a series opens its page (GL-52, GL-74)" "title season 0" "$(focus)"
+check "the seasons were read" yes "$(grep -q 'GET /Shows/s1/Seasons' "$FAKE/log" && echo yes)"
 shot "$OUT/gl-text-opened.png"
 gkeys -k Escape; sleep 0.8
 check "back from it returns to the results" "search card 0 top 0" "$(focus)"
@@ -62,5 +63,4 @@ SteamGameId=1 LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
 wait_ev home_content; sleep 1.5
 gkeys -k Down -k Down -k Down -k Return; wait_ev text_input; sleep 0.8
 shot "$OUT/gl-text-steam-hint.png"
-cp "$OUT"/gl-text-*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS

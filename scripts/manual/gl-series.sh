@@ -57,5 +57,4 @@ gkeys -k Right; check "right picks Quit" "quit card 1" "$(focus)"
 shot "$OUT/gl-series-quit.png"
 gkeys -k Return; sleep 1.5
 check "Quit closes the window (GL-15)" 0 "$(win_count)"
-cp "$OUT"/gl-series*.png "${KEEP:-/tmp/claude-1000/s/498972062314/scratchpad}/" 2>/dev/null
 exit $FAILS
