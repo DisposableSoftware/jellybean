@@ -99,6 +99,7 @@ mod tests {
             backdrop_id: Some("s1".into()),
             backdrop_tag: Some("bt".into()),
             rating: "PG".into(),
+            premiere: Some("2020-03-03".into()),
         }
     }
 

@@ -94,12 +94,13 @@ echo "-- a series and an episode"
 gkeys -k Down -k Down -k Return; wait_ev library_content; sleep 1
 gkeys -k Down -k Down -k Right -k Right -k Right -k Right; sleep 0.3
 gkeys -k Return; sleep 1.8
-check "Severance opens its page (GL-42)" "title season 0" "$(focus)"
+check "Severance opens its page (GL-42)" "title button 0" "$(focus)"
+gkeys -k Down; check "down from the button reaches the seasons" "title season 0" "$(focus)"
 gkeys -k Down; check "down from the seasons reaches the cast row" "title cast 0" "$(focus)"
 wait_anim; shot "$OUT/gl-cast-series-$tag.png"
 gkeys -k Up; check "up returns to the seasons" "title season 0" "$(focus)"
 gkeys -k Return; sleep 1.5
-gkeys -k Right -k Return; sleep 1.5
+gkeys -k Down -k Return; sleep 1.5
 check "an episode opens its page" "title button 0" "$(focus)"
 gkeys -k Down; check "an episode has a cast row too" "title cast 0" "$(focus)"
 gkeys -k Return; sleep 1.2

@@ -154,6 +154,7 @@ impl App {
             Frame::Title(t) => {
                 self.title = Some(*t);
                 self.screen = Screen::Title;
+                self.refresh_episodes();
             }
             Frame::Person(p) => {
                 self.person = Some(*p);

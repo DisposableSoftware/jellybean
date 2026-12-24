@@ -45,7 +45,7 @@ shot "$OUT/gl-text-grid.png"
 gkeys -k Up; sleep 0.3
 check "up from the first row returns to the field" "search field" "$(focus)"
 gkeys -k Down -k Return; sleep 1.5
-check "accept on a result opens it: a series opens its page (GL-52, GL-74)" "title season 0" "$(focus)"
+check "accept on a result opens it: a series opens its page (GL-52, GL-74)" "title button 0" "$(focus)"
 check "the seasons were read" yes "$(grep -q 'GET /Shows/s1/Seasons' "$FAKE/log" && echo yes)"
 shot "$OUT/gl-text-opened.png"
 gkeys -k Escape; sleep 0.8

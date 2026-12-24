@@ -27,13 +27,14 @@ gkeys -k Down -k Down; gkeys -k Right -k Right -k Right -k Right -k Right
 check "Severance is the nineteenth card, in the third row" "library card 19 top 1" "$(focus)"
 gkeys -k Return; sleep 1.5
 shot "$OUT/gl-series-page.png"
-check "a series opens its page with the seasons (GL-42)" "title season 0" "$(focus)"
+check "a series opens its page (GL-42, GL-46)" "title button 0" "$(focus)"
 check "the seasons were read" yes "$(grep -q 'GET /Shows/s1/Seasons' "$FAKE/log" && echo yes)"
+gkeys -k Down; check "down from the button reaches the seasons" "title season 0" "$(focus)"
 gkeys -k Return; sleep 1.5
 shot "$OUT/gl-series-episodes.png"
 check "a season opens its episodes (GL-16)" yes "$(grep -q 'GET /Shows/s1/Episodes' "$FAKE/log" && echo yes)"
-gkeys -k Down; check "five episodes in one row of seven: down stays" "library card 0 top 0" "$(focus)"
-gkeys -k Right -k Right -k Return; sleep 1.2
+gkeys -k Right; check "the episodes are a list: right does nothing (GL-48)" "library card 0 top 0" "$(focus)"
+gkeys -k Down -k Down -k Return; sleep 1.2
 check "an episode opens its title page (GL-40)" "title button 0" "$(focus)"
 shot "$OUT/gl-series-episode-page.png"
 gkeys -k Return

@@ -73,10 +73,10 @@ gkeys -k Down -k Down -k Down -k Right -k Return; wait_ev library_content; sleep
 check "the first library is open" "library card 0 top 0" "$(focus)"
 gkeys -k Down -k Down; gkeys -k Right -k Right -k Right -k Right -k Right
 check "Severance is focused" "library card 19 top 1" "$(focus)"
-gkeys -k Return; sleep 1.2; gkeys -k Return; sleep 1.2
+gkeys -k Return; sleep 1.2; gkeys -k Down -k Return; sleep 1.2
 check "season 1 is open" "library card 0 top 0" "$(focus)"
           # Severance, season 1
-gkeys -k Right -k Right -k Return; sleep 1.2                     # E3, its page
+gkeys -k Down -k Down -k Return; sleep 1.2 # E3, its page
 check "the episode page is open" "title button 0" "$(focus)"
 n=$(starts); gkeys -k Return
 for _ in $(seq 100); do grep -q "GET /Videos/e13/stream" "$FAKE/log" && break; sleep 0.2; done; sleep 2
