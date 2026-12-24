@@ -476,6 +476,21 @@ impl Client {
         Ok((item, parse_people(&v)))
     }
 
+    /// `GET /Items/{id}/Similar` (`GL-106`): the titles the server finds like `id`, cleaned up.
+    pub async fn similar(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<Vec<Item>, Error> {
+        let path = similar_path(user_id, id);
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        Ok(clean_similar(parse_items(&v), id))
+    }
+
     /// `GET /Items/{personId}?userId=` (`GL-102`): a person's page.
     pub async fn person(
         &self,
@@ -916,6 +931,31 @@ pub fn parse_person(v: &Value) -> Option<PersonInfo> {
             .to_owned(),
         image_tag: v["ImageTags"]["Primary"].as_str().map(str::to_owned),
     })
+}
+
+/// The most titles the `More Like This` row asks for and shows (`GL-106`).
+pub const SIMILAR_LIMIT: usize = 20;
+
+/// The request for the titles like `id` (`GL-106`).
+pub fn similar_path(user_id: &str, id: &str) -> String {
+    format!(
+        "/Items/{}/Similar?userId={}&limit={SIMILAR_LIMIT}&fields=Overview",
+        escape(id),
+        escape(user_id),
+    )
+}
+
+/// What the row keeps of the server's answer: movies and series, not the page's own item or an
+/// episode of it, each once, in the server's order, at most `SIMILAR_LIMIT` (`GL-106`).
+pub fn clean_similar(items: Vec<Item>, own: &str) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::new();
+    items
+        .into_iter()
+        .filter(|i| matches!(i.kind.as_str(), "Movie" | "Series"))
+        .filter(|i| i.id != own && i.series_id.as_deref() != Some(own))
+        .filter(|i| seen.insert(i.id.clone()))
+        .take(SIMILAR_LIMIT)
+        .collect()
 }
 
 /// The request for one page of a person's titles (`GL-102`).

@@ -30,6 +30,9 @@ pub const CAST_W: f32 = CAST_CARD_W + 16.0;
 const CAST_ROW_H: f32 = 44.0 + ROOM + PHOTO + 8.0 + 2.0 * LINE + ROOM;
 const K_TITLE_Y: u32 = crate::app::K_LIST_Y + 6;
 const K_CAST_X: u32 = crate::app::K_LIST_Y + 7;
+const K_SIM_X: u32 = crate::app::K_LIST_Y + 9;
+/// The `More Like This` row (`GL-107`), design px: heading, a card, the text under it, room for the focus scale.
+const SIM_ROW_H: f32 = 44.0 + ROOM + GRID_POSTER.1 + 8.0 + 2.0 * LINE + ROOM;
 
 use crate::gfx::Color;
 
@@ -39,6 +42,7 @@ pub struct Net {
     seasons: Option<Vec<Item>>,
     episodes: Option<Vec<Item>>,
     people: Option<Vec<Person>>,
+    similar: Option<Vec<Item>>,
     played: Option<Result<bool, String>>,
 }
 
@@ -57,6 +61,7 @@ struct Lay {
     y_row: f32,
     row_h: f32,
     cast_y: f32,
+    sim_y: f32,
 }
 
 pub struct Title {
@@ -81,6 +86,12 @@ pub struct Title {
     /// The card the focus was last on, for coming back to the row.
     pub cast_at: usize,
     cast_scroll: f32,
+    /// The `More Like This` row, cleaned (`GL-106`).
+    pub similar: Vec<Item>,
+    /// `Some(card)` while that row has the focus (`GL-108`).
+    pub sim: Option<usize>,
+    pub sim_at: usize,
+    sim_scroll: f32,
     net: Rc<RefCell<Net>>,
     /// The page's requests, aborted when it is dropped (`GL-103`, `BRW-6`).
     tasks: Vec<glib::JoinHandle<()>>,
@@ -111,6 +122,10 @@ impl Title {
             cast: None,
             cast_at: 0,
             cast_scroll: 0.0,
+            similar: Vec::new(),
+            sim: None,
+            sim_at: 0,
+            sim_scroll: 0.0,
             net: Rc::default(),
             tasks: Vec::new(),
         }
@@ -416,6 +431,32 @@ impl App {
                     Err(_) => net.borrow_mut().people = Some(Vec::new()),
                 }
             }));
+        if matches!(title.item.kind.as_str(), "Movie" | "Series") {
+            let (srv, data, net, id) = (
+                self.srv.clone(),
+                self.data.clone(),
+                title.net.clone(),
+                title.item.id.clone(),
+            );
+            title
+                .tasks
+                .push(glib::MainContext::default().spawn_local(async move {
+                    match srv
+                        .client
+                        .similar(&srv.address, &srv.token, &srv.user_id, &id)
+                        .await
+                    {
+                        Ok(list) => net.borrow_mut().similar = Some(list),
+                        Err(jellybean::jellyfin::Error::Unauthorized) => {
+                            data.borrow_mut().session_ended = true;
+                        }
+                        Err(e) => eprintln!(
+                            "jellybean-gl: similar titles of {id}: {}",
+                            e.describe(&srv.name)
+                        ),
+                    }
+                }));
+        }
         if title.is_series() {
             let (srv, net, id) = (self.srv.clone(), title.net.clone(), title.item.id.clone());
             title
@@ -510,6 +551,10 @@ impl App {
             title.people = people;
             self.dirty = true;
         }
+        if let Some(list) = net.similar.take() {
+            title.similar = list;
+            self.dirty = true;
+        }
         drop(net);
         title.focus = title.focus.min(title.buttons().len().saturating_sub(1));
         let n_body = title.body_len();
@@ -528,13 +573,14 @@ impl App {
         let Some(t) = &self.title else {
             return String::new();
         };
-        match (t.menu, t.cast, t.body) {
-            (Some(m), _, _) => format!("title menu {m}"),
-            (None, Some(c), _) => format!("title cast {c}"),
-            (None, None, Some(i)) if matches!(t.body_kind(), Body::Seasons(_)) => {
+        match (t.menu, t.sim, t.cast, t.body) {
+            (Some(m), ..) => format!("title menu {m}"),
+            (None, Some(c), ..) => format!("title similar {c}"),
+            (None, None, Some(c), _) => format!("title cast {c}"),
+            (None, None, None, Some(i)) if matches!(t.body_kind(), Body::Seasons(_)) => {
                 format!("title season {i}")
             }
-            (None, None, Some(i)) => format!("title episode {i}"),
+            (None, None, None, Some(i)) => format!("title episode {i}"),
             _ => format!("title button {}", t.focus),
         }
     }
@@ -611,12 +657,34 @@ impl App {
             return;
         }
         let n_cast = title.people.len();
+        let n_sim = title.similar.len();
         let n_btn = title.buttons().len();
         let kind = title.body_kind();
         let n_body = title.body_len();
         let series = title.is_series();
         let ready = !series || title.loaded();
         match a {
+            Action::Move(Dir::Up) if title.sim.is_some() => {
+                title.sim = None;
+                if n_cast > 0 {
+                    title.cast = Some(title.cast_at.min(n_cast - 1));
+                } else if n_body > 0 {
+                    title.body = Some(title.body_at.min(n_body - 1));
+                }
+            }
+            Action::Move(d @ (Dir::Left | Dir::Right)) if title.sim.is_some() => {
+                let cur = title.sim.unwrap_or(0);
+                let next = if d == Dir::Left {
+                    cur.saturating_sub(1)
+                } else {
+                    (cur + 1).min(n_sim - 1)
+                };
+                title.sim = Some(next);
+                title.sim_at = next;
+                let left = SIDE + ROOM + next as f32 * CELL_W;
+                title.sim_scroll = reveal(title.sim_scroll, left, left + CELL_W, w);
+            }
+            Action::Move(Dir::Down) if title.sim.is_some() => {}
             Action::Move(Dir::Up) if title.cast.is_some() => {
                 title.cast = None;
                 if n_body > 0 {
@@ -635,7 +703,12 @@ impl App {
                 let left = SIDE + ROOM + next as f32 * CAST_W;
                 title.cast_scroll = reveal(title.cast_scroll, left, left + CAST_W, w);
             }
-            Action::Move(Dir::Down) if title.cast.is_some() => {}
+            Action::Move(Dir::Down) if title.cast.is_some() => {
+                if n_sim > 0 {
+                    title.cast = None;
+                    title.sim = Some(title.sim_at.min(n_sim - 1));
+                }
+            }
             Action::Move(Dir::Up) if title.body.is_some() => {
                 let i = title.body.unwrap_or(0);
                 if matches!(kind, Body::Episodes(_)) && i > 0 {
@@ -653,6 +726,9 @@ impl App {
                 } else if n_cast > 0 {
                     title.body = None;
                     title.cast = Some(title.cast_at.min(n_cast - 1));
+                } else if n_sim > 0 {
+                    title.body = None;
+                    title.sim = Some(title.sim_at.min(n_sim - 1));
                 }
             }
             Action::Move(d @ (Dir::Left | Dir::Right))
@@ -677,7 +753,16 @@ impl App {
                     title.body = Some(title.body_at.min(n_body - 1));
                 } else if n_cast > 0 {
                     title.cast = Some(title.cast_at.min(n_cast - 1));
+                } else if n_sim > 0 {
+                    title.sim = Some(title.sim_at.min(n_sim - 1));
                 }
+            }
+            Action::Accept if title.sim.is_some() => {
+                let it = title.similar[title.sim.unwrap_or(0)].clone();
+                if let Some(t) = self.title.take() {
+                    self.trail.push(Frame::Title(Box::new(t)));
+                }
+                self.open_item(it);
             }
             Action::Accept if title.cast.is_some() => {
                 let who = title.people[title.cast.unwrap_or(0)].clone();
@@ -820,6 +905,11 @@ impl App {
         } else {
             btn_end
         };
+        let cast_y = (y_row + body_h + 8.0).max(if poster_mode {
+            36.0 + POSTER.1 + 24.0
+        } else {
+            0.0
+        });
         Lay {
             poster_mode,
             x0,
@@ -834,11 +924,12 @@ impl App {
             y_body,
             y_row,
             row_h: body_h,
-            cast_y: (y_row + body_h + 8.0).max(if poster_mode {
-                36.0 + POSTER.1 + 24.0
+            cast_y,
+            sim_y: if title.people.is_empty() {
+                cast_y
             } else {
-                0.0
-            }),
+                cast_y + CAST_ROW_H
+            },
         }
     }
 
@@ -850,6 +941,7 @@ impl App {
         let seasons = title.seasons.clone();
         let episodes = title.episodes.clone();
         let (people, cast, cast_scroll) = (title.people.clone(), title.cast, title.cast_scroll);
+        let (similar, sim, sim_scroll) = (title.similar.clone(), title.sim, title.sim_scroll);
         let (body, kind) = (title.body, title.body_kind());
         let buttons = title.buttons();
         let lay = self.title_layout(t, s, w, title);
@@ -860,7 +952,9 @@ impl App {
             lay.cast_y + CAST_ROW_H
         };
         let prev = title.vwant.get();
-        let want = if cast.is_some() {
+        let want = if sim.is_some() {
+            (lay.sim_y + SIM_ROW_H + 8.0 - h).max(0.0)
+        } else if cast.is_some() {
             (bottom + 8.0 - h).max(0.0)
         } else if let (Some(i), Body::Episodes(_)) = (body, kind) {
             let top = lay.y_row + 44.0 + i as f32 * episode_list::FULL.pitch();
@@ -936,8 +1030,8 @@ impl App {
         if let Some(sh) = &lay.over {
             t.draw(g, sh, x0 * s, lay.y_over * s, TEXT);
         }
-        let on_row = menu.is_none() && cast.is_none() && body.is_none();
-        let body = body.filter(|_| menu.is_none() && cast.is_none());
+        let on_row = menu.is_none() && cast.is_none() && sim.is_none() && body.is_none();
+        let body = body.filter(|_| menu.is_none() && cast.is_none() && sim.is_none());
         match kind {
             Body::Seasons(_) => self.draw_seasons(
                 g,
@@ -980,6 +1074,18 @@ impl App {
                 &people,
                 cast.filter(|_| menu.is_none()),
                 cast_scroll,
+            );
+        }
+        if !similar.is_empty() {
+            self.draw_similar(
+                g,
+                t,
+                s,
+                w,
+                lay.sim_y,
+                &similar,
+                sim.filter(|_| menu.is_none()),
+                sim_scroll,
             );
         }
         g.pop_xf();
@@ -1049,6 +1155,66 @@ impl App {
             );
             self.cast_card(g, t, s, p, x, cy);
             Self::ring(g, s, r, PHOTO / 2.0);
+            g.pop_xf();
+        }
+        g.pop_clip();
+    }
+
+    /// The `More Like This` row (`GL-107`): the cards of the library grid, scrolled sideways;
+    /// the focused card and its outline are drawn last (`GL-10`, `LOOK-25`).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_similar(
+        &mut self,
+        g: &mut Gfx,
+        t: &mut Text,
+        s: f32,
+        w: f32,
+        y: f32,
+        items: &[Item],
+        focus: Option<usize>,
+        scroll: f32,
+    ) {
+        let hd = t.shape("More Like This", ROW_TITLE * s, 800, None, 1);
+        t.draw(g, &hd, (SIDE + ROOM) * s, (y + 4.0) * s, TEXT);
+        let cy = y + 44.0 + ROOM;
+        let scroll_a = crate::anim::follow(K_SIM_X, scroll);
+        g.push_clip(Rect::new(
+            0.0,
+            (cy - ROOM - 8.0) * s,
+            w * s,
+            (GRID_POSTER.1 + 8.0 + 2.0 * LINE + 2.0 * ROOM + 8.0) * s,
+        ));
+        let at = |i: usize| SIDE + ROOM + i as f32 * CELL_W - scroll + (scroll - scroll_a);
+        for (i, it) in items.iter().enumerate() {
+            let x = at(i);
+            if x > w || x + CELL_W < 0.0 || focus == Some(i) {
+                continue;
+            }
+            self.card(g, t, s, it, Kind::Poster, x, cy, GRID_POSTER);
+        }
+        if let Some(i) = focus
+            && let Some(it) = items.get(i)
+        {
+            let x = at(i);
+            let (cw, ch) = GRID_POSTER;
+            let k = self.focus_scale();
+            g.push_scale_about(
+                k,
+                (x + cw / 2.0) * s,
+                (cy + (ch + 8.0 + 2.0 * LINE) / 2.0) * s,
+            );
+            let p = Rect::new(x * s, cy * s, cw * s, ch * s);
+            let p = crate::anim::ring(0xa_0000 + i as u64, p);
+            g.glow(
+                p.inflate(OUTLINE_GAP * s),
+                RADIUS * s,
+                GLOW * s,
+                alpha(MAUVE, 0.5),
+            );
+            self.images.urgent = true;
+            self.card(g, t, s, it, Kind::Poster, x, cy, GRID_POSTER);
+            self.images.urgent = false;
+            Self::ring(g, s, p, RADIUS);
             g.pop_xf();
         }
         g.pop_clip();
@@ -1383,5 +1549,26 @@ mod tests {
         orphan.series_id = None;
         assert_eq!(menu_acts(&orphan), [MenuAct::Played, MenuAct::Cancel]);
         assert_eq!(menu_acts(&movie()), [MenuAct::Played, MenuAct::Cancel]);
+    }
+
+    #[test]
+    fn dropping_a_page_aborts_its_similar_request() {
+        let ctx = glib::MainContext::new();
+        ctx.with_thread_default(|| {
+            let done = Rc::new(std::cell::Cell::new(false));
+            let mut t = Title::new(movie());
+            let d = done.clone();
+            t.tasks.push(ctx.spawn_local(async move {
+                glib::timeout_future(Duration::from_millis(50)).await;
+                d.set(true);
+            }));
+            drop(t);
+            let end = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < end {
+                ctx.iteration(false);
+            }
+            assert!(!done.get(), "the aborted task never ran on");
+        })
+        .unwrap();
     }
 }

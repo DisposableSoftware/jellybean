@@ -1015,3 +1015,39 @@ fn a_person_has_a_life_line_and_a_titles_request() {
         "/Items?userId=U1&personIds=p-1&recursive=true&includeItemTypes=Movie,Series&sortBy=PremiereDate,SortName&sortOrder=Descending&startIndex=100&limit=100&fields=Overview"
     );
 }
+
+#[test]
+fn similar_titles_are_asked_for_once_and_cleaned() {
+    assert_eq!(
+        similar_path("U 1", "m1"),
+        "/Items/m1/Similar?userId=U%201&limit=20&fields=Overview"
+    );
+    let it = |id: &str, kind: &str, series: Option<&str>| Item {
+        id: id.into(),
+        name: id.into(),
+        kind: kind.into(),
+        series_id: series.map(str::to_owned),
+        ..Item::default()
+    };
+    let got = clean_similar(
+        vec![
+            it("b", "Movie", None),
+            it("me", "Movie", None),
+            it("p", "Person", None),
+            it("e", "Episode", Some("me")),
+            it("x", "Episode", Some("other")),
+            it("a", "Series", None),
+            it("b", "Movie", None),
+            it("au", "Audio", None),
+            it("bs", "BoxSet", None),
+            it("c", "Movie", Some("me")),
+        ],
+        "me",
+    );
+    let ids: Vec<&str> = got.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["b", "a"], "in the server's order, each once");
+    let many: Vec<Item> = (0..30)
+        .map(|n| it(&format!("m{n}"), "Movie", None))
+        .collect();
+    assert_eq!(clean_similar(many, "me").len(), SIMILAR_LIMIT);
+}

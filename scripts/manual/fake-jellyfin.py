@@ -10,6 +10,7 @@ and two subtitle streams) for the file DIR/video.mkv, which /Videos/<id>/stream 
 byte ranges for any item (404 while DIR/hide-video exists); DIR/fail-playback makes PlaybackInfo answer 500. Search matches titles, series and episodes by name. Two series, s1 (two seasons) and s2 (one),\nhave seasons and episodes; /UserPlayedItems keeps DIR/played-<id> (500 while DIR/fail-played). A /Stopped report saves its\nposition in DIR/pos-<id>, and the item then carries it as UserData. Every POST body goes to
 DIR/bodies, one line each. DIR/count holds the number of titles a library has (default 18; with a count, every ninth title has no poster and every eleventh a square one; paged with
 startIndex and limit), DIR/latency the milliseconds every answer waits, DIR/poster-latency the same for posters. DIR/boxset adds a BoxSet, box1, first in the plain library list (it holds six titles); sort, filters and name ranges work with DIR/count; POST /UserItems/<id>/UserData writes DIR/removed-<id>, which takes the item out of Continue Watching. DIR/extra-rows makes Next Up and Latest answer with titles.
+More Like This (`GL-106` to `GL-109`): GET /Items/<id>/Similar answers 12 items (nine movies, the series s2, two more movies; DIR/similar holds a mode: empty, error (500), or self: the item itself, a Person, an episode, a repeated movie and an Audio item among two good ones).
 People (`GL-100` to `GL-103`): items answer GET /Items/<id> with a People list (a producer, an actor with a long role, a writer and a director, two with no image; t6 has none), DIR/many-cast makes it 40 people; person ids (pd1 director, pw1 writer, pa1 to pa3 actors, pp1 producer, pm0.. the long cast) answer GET /Items/<id> as a Person (birth, place, overview; DIR/long-bio makes the overview 40 paragraphs); GET /Items?personIds= pages their titles (pa1 has 130, pp1 none), newest first.
 DIR/bodies, one line each. Faults for streaming (flag files in DIR): slow-first-byte (2 s before the stream starts), throttle (about 300 KB/s),
 Remote subtitles (`PLAY-14` to `PLAY-17`): RemoteSearch answers three results (flags: no-subtitle-mgmt and non-admin change /Users/Me Policy; no-provider answers an empty list, search-403 and search-fail refuse, download-fail refuses the download; slow-refresh keeps the new file out of the first PlaybackInfo after a download; save-off turns SaveSubtitlesWithMedia off in /Library/VirtualFolders). A download adds an external stream (index 5, ...) to PlaybackInfo and serves it at its DeliveryUrl.
@@ -396,6 +397,22 @@ class H(http.server.BaseHTTPRequestHandler):
             elif os.path.exists(flag):
                 os.remove(flag)
             self.reply(200, {})
+        elif re.fullmatch(r"/Items/[^/]+/Similar", p):
+            i = p.split("/")[2]
+            mode = knob("similar")
+            if mode == "error":
+                self.reply(500)
+                return
+            if mode == "empty":
+                self.reply(200, {"Items": [], "TotalRecordCount": 0})
+                return
+            movies = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES) if "t%d" % n != i][:12]
+            if mode == "self":
+                me = item(i, "Itself", 2000, 100, kind="Series" if i in SERIES else "Movie")
+                items = [me, person_item("pa1"), all_episodes("s1")[0], movies[0], movies[0], movies[1], dict(movies[2], Type="Audio")]
+            else:
+                items = movies[:9] + [item("s2", SERIES["s2"][0], folder=True, kind="Series") if i != "s2" else movies[9]] + movies[9:11]
+            self.reply(200, {"Items": items, "TotalRecordCount": len(items)})
         elif re.fullmatch(r"/Items/[^/]+", p):
             i = p.split("/")[2]
             if i in PEOPLE:
