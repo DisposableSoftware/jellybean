@@ -1,4 +1,4 @@
-//! The keyboard shortcuts screen (`GL-41`, `KEY-5`, `WIN-5`): every binding with its keys
+//! The keyboard shortcuts screen (`GL-61`, `KEY-5`, `WIN-5`): every binding with its keys
 //! now, from the same table and groups as the GTK help screen.
 
 use super::{Effect, ui};

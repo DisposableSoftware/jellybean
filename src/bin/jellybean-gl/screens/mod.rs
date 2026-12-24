@@ -1,4 +1,4 @@
-//! The screens that open on top of home and the library (`GL-40` to `GL-43`): settings, the
+//! The screens that open on top of home and the library (`GL-60` to `GL-63`): settings, the
 //! keyboard shortcuts, the server list, and the cards (`options`, confirmations). The
 //! screens return an `Effect`; `App::apply` does it.
 

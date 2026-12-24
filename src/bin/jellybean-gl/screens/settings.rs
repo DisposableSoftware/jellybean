@@ -1,4 +1,4 @@
-//! The settings screen (`GL-40`, `SET-1` to `SET-10`): rows under headings, values changed
+//! The settings screen (`GL-60`, `SET-1` to `SET-10`): rows under headings, values changed
 //! with `left` and `right`, each change written to `config.ini` by `config::write_value`.
 
 use super::{Effect, ui};

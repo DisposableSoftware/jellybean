@@ -1,7 +1,7 @@
 #! /usr/bin/env nix-shell
 #! nix-shell -i bash -p wtype jq grim python3 imagemagick
 # shellcheck shell=bash
-# Spec: GL-40 to GL-43 (SET-1 to SET-10, KEY-5, WIN-5, ACCT-1 to ACCT-4, ACCT-20, ACCT-21).
+# Spec: GL-60 to GL-63 (SET-1 to SET-10, KEY-5, WIN-5, ACCT-1 to ACCT-4, ACCT-20, ACCT-21).
 # menu opens settings, changes are written to config.ini, the help screen, home's options, the
 # server list (open, sign out, remove), the error panel buttons, a read-only config.ini.
 #   nix develop -c cargo build --release --features gl --bin jellybean-gl

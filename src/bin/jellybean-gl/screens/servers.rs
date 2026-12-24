@@ -1,4 +1,4 @@
-//! The server list (`GL-42`, `ACCT-1` to `ACCT-4`, `ACCT-20`): the saved servers and
+//! The server list (`GL-62`, `ACCT-1` to `ACCT-4`, `ACCT-20`): the saved servers and
 //! `Add server`.
 
 use super::{Effect, ui};

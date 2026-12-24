@@ -19,7 +19,7 @@ A controller can reach every setting and every key binding without a file or a k
 
 ## The GL build
 
-`jellybean-gl` has its own settings, help and server-list screens (`GL-40` to `GL-43`, `spec/renderer.md`) with the same rows, values and writing rules as `SET-1` to `SET-10`, `KEY-5`, `WIN-5`, `ACCT-1` to `ACCT-4` and `ACCT-20` to `ACCT-22`. Their statuses are tracked in the `GL` rows.
+`jellybean-gl` has its own settings, help and server-list screens (`GL-60` to `GL-63`, `spec/renderer.md`) with the same rows, values and writing rules as `SET-1` to `SET-10`, `KEY-5`, `WIN-5`, `ACCT-1` to `ACCT-4` and `ACCT-20` to `ACCT-22`. Their statuses are tracked in the `GL` rows.
 
 ## Implementation notes
 
