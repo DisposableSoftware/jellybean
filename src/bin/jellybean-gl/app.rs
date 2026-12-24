@@ -1572,6 +1572,12 @@ impl App {
             let c = ((x + cw / 2.0) * s, (y + (ch + TEXT_H) / 2.0) * s);
             g.push_scale_about(k, c.0, c.1);
             let p = Rect::new(x * s, y * s, cw * s, ch * s);
+            if anim::logging() && perf::enabled() {
+                let o = (OUTLINE_GAP + OUTLINE) * s;
+                let (x0, y0) = g.to_screen(p.x - o, p.y - o);
+                let (x1, y1) = g.to_screen(p.right() + o, p.bottom() + o);
+                perf::mark("card_box", &format!("{x0:.1} {y0:.1} {x1:.1} {y1:.1}"));
+            }
             let p = anim::ring(0x2_0000 + card as u64, p);
             g.glow(
                 p.inflate(OUTLINE_GAP * s),

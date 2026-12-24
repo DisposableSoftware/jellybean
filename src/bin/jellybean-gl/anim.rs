@@ -214,6 +214,11 @@ pub fn set_enabled(on: bool) {
     S.with_borrow_mut(|s| s.on = on);
 }
 
+/// `JELLYBEAN_GL_ANIM_LOG`: the checks read positions and boxes from the perf log.
+pub fn logging() -> bool {
+    S.with_borrow(|s| s.log)
+}
+
 pub fn enabled() -> bool {
     S.with_borrow(State::enabled)
 }
