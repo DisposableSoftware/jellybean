@@ -419,4 +419,27 @@ if len(sys.argv) > 3:
     s.socket = ctx.wrap_socket(s.socket, server_side=True)
 with open(os.path.join(d, "port"), "w") as f:
     f.write(str(s.server_address[1]))
+
+
+def discovery_responder(port):
+    # `Who is JellyfinServer?` on a loopback UDP port (the app's JELLYBEAN_DISCOVERY_TARGET);
+    # the port goes to DIR/udp-port. Answers the way a real server does (ACCT-6).
+    import socket, threading
+
+    u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.bind(("127.0.0.1", 0))
+    with open(os.path.join(d, "udp-port"), "w") as f:
+        f.write(str(u.getsockname()[1]))
+
+    def loop():
+        while True:
+            data, addr = u.recvfrom(1024)
+            if data.strip() == b"Who is JellyfinServer?":
+                reply = {"Id": "fake1", "Name": "Fake Jelly", "Address": "http://127.0.0.1:%d" % port}
+                u.sendto(json.dumps(reply).encode(), addr)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+discovery_responder(s.server_address[1])
 s.serve_forever()

@@ -54,7 +54,7 @@ gkeys -k Right; sleep 0.6
 shot "$OUT/gl-ring-home-right.png"
 R=$(ring "$OUT/gl-ring-home-right.png"); echo "home right: $R"
 check "a home card with a card on each side has a whole outline (GL-10)" ok "${R%% *}"
-gkeys -k Left; gkeys -k Down -k Down -k Down -k Return; wait_ev library_content; sleep 2
+gkeys -k Left; gkeys -k Down -k Down -k Down -k Right -k Return; wait_ev library_content; sleep 2
 gkeys -k Down; gkeys -k Right -k Right; sleep 0.8
 shot "$OUT/gl-ring-grid.png"
 R=$(ring "$OUT/gl-ring-grid.png"); echo "grid: $R"

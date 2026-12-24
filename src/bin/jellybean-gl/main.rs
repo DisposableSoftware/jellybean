@@ -8,17 +8,18 @@ mod images;
 mod input;
 mod nav;
 mod player;
+mod screens;
 mod text;
 mod theme;
+mod widgets;
 
 use app::{App, Srv};
 use gfx::Gfx;
 use gtk::glib;
 use input::{Action, KeyMap, Stick};
-use jellybean::{accounts, config, jellyfin::Client, perf};
+use jellybean::{accounts, config, perf};
 use sdl3::event::{Event, WindowEvent};
 use std::os::raw::{c_char, c_void};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const APP_ID: &str = "io.github.DisposableSoftware.Jellybean";
@@ -59,39 +60,11 @@ fn main() {
     }
 }
 
-type Saved = (String, String, String, String, String);
-
-/// The device id, server name, address, token and user id from the saved accounts, or the
-/// line to show when there is none (`GL-21`).
-fn saved_server() -> Result<Saved, String> {
-    let path = accounts::dir().join("accounts.ini");
-    let data =
-        std::fs::read_to_string(&path).map_err(|_| "No saved server was found.".to_owned())?;
-    let accts = accounts::Accounts::parse(&data)
-        .ok_or_else(|| "The saved servers file cannot be read.".to_owned())?;
-    let server = accts
-        .in_use()
-        .or_else(|| accts.servers.first())
-        .ok_or_else(|| "No saved server was found.".to_owned())?;
-    let session = server
-        .session
-        .clone()
-        .ok_or_else(|| format!("You are not signed in to {}.", server.name))?;
-    Ok((
-        accts.device_id.clone(),
-        server.name.clone(),
-        server.address.clone(),
-        session.token,
-        session.user_id,
-    ))
-}
-
 fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     let ctx = glib::MainContext::default();
     let _acquired = ctx.acquire().map_err(|e| e.to_string())?;
 
-    // What `accounts.ini` gives, or why the app cannot start from it (`GL-21`).
-    let saved = saved_server();
+    let shared = screens::Shared::load();
     perf::mark("start", "");
 
     sdl3::hint::set("SDL_APP_ID", APP_ID);
@@ -141,33 +114,24 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     };
 
     let (pw, ph) = window.size_in_pixels();
-    let mut app = match saved {
-        Ok((device_id, name, address, token, user_id)) => App::new(
-            Srv {
-                name,
-                client: Rc::new(Client::new(&device_id)),
-                address,
-                token,
-                user_id,
-            },
-            pw as i32,
-            ph as i32,
-            gfx.renderer(),
-        ),
-        Err(why) => App::blocked(
-            Srv {
+    let renderer = gfx.renderer();
+    let mut app = match screens::start(&shared) {
+        screens::Start::Home(srv) => App::new(srv, pw as i32, ph as i32, renderer),
+        screens::Start::Page(page) => {
+            let srv = Srv {
                 name: String::new(),
-                client: Rc::new(Client::new("none")),
+                client: shared.client.clone(),
                 address: String::new(),
                 token: String::new(),
                 user_id: String::new(),
-            },
-            why,
-            pw as i32,
-            ph as i32,
-            gfx.renderer(),
-        ),
+            };
+            App::first_page(srv, page, pw as i32, ph as i32, renderer)
+        }
     };
+    app.shared = Some(shared.clone());
+    let text_input = video.text_input();
+    let clipboard = video.clipboard();
+    let mut text_on = false;
 
     let mut pump = sdl.event_pump().map_err(|e| e.to_string())?;
     let mut opened_pads = Vec::new();
@@ -223,12 +187,31 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
                         app.hud.on = !app.hud.on;
                         app.dirty = true;
                     }
+                    if app.wants_text() {
+                        if let Some(k) = widgets::textfield::edit_key(keycode, keymod) {
+                            let copied =
+                                app.text_key(k, &|| clipboard.clipboard_text().unwrap_or_default());
+                            if let Some(c) = copied {
+                                let _ = clipboard.set_clipboard_text(&c);
+                            }
+                            continue;
+                        }
+                        if keycode == Some(sdl3::keyboard::Keycode::Tab) {
+                            app.act(Action::Move(nav::Dir::Down));
+                            continue;
+                        }
+                        if !widgets::textfield::navigation_key(keycode) {
+                            continue;
+                        }
+                    }
                     if let Some(a) = keymap.lookup(keycode, raw, keymod) {
                         let _ = repeat;
                         app.act(a);
                         key_at.get_or_insert_with(Instant::now);
                     }
                 }
+                Event::TextInput { text, .. } => app.text_input(&text),
+                Event::TextEditing { text, .. } => app.text_composition(&text),
                 Event::GamepadAdded { which, .. } => {
                     if let Ok(p) = pads.open(which) {
                         perf::mark("gamepad", &p.name().unwrap_or_default());
@@ -260,6 +243,26 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         }
         if let Some(v) = &mut virtual_pad {
             v.tick();
+        }
+        let want = app.wants_text();
+        if want != text_on {
+            text_on = want;
+            if want {
+                text_input.start(&window);
+            } else {
+                text_input.stop(&window);
+            }
+            perf::mark("text_input", if want { "on" } else { "off" });
+        }
+        if want && let Some((x, y, w, h)) = app.text_area() {
+            let k = window.size().0 as f32 / window.size_in_pixels().0.max(1) as f32;
+            let r = sdl3::rect::Rect::new(
+                (x as f32 * k) as i32,
+                (y as f32 * k) as i32,
+                (w as f32 * k) as u32,
+                (h as f32 * k) as u32,
+            );
+            text_input.set_rect(&window, r, 0);
         }
         bench.step(&mut app);
         while ctx.iteration(false) {}

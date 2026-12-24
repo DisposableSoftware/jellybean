@@ -2,8 +2,10 @@
 //! the libmpv binding and the key table. Nothing here opens a window.
 
 pub mod accounts;
+pub mod address;
 pub mod bindings;
 pub mod config;
+pub mod discovery;
 pub mod homecache;
 pub mod imagecache;
 pub mod jellyfin;
