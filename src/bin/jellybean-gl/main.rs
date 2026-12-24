@@ -3,6 +3,7 @@
 
 mod anim;
 mod app;
+mod episode_list;
 mod episodes;
 mod gfx;
 mod hud;

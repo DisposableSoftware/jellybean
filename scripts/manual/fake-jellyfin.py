@@ -29,13 +29,41 @@ TITLES = [("Alien", 1979, 119), ("Blade Runner", 1982, 117), ("Casablanca", 1942
           ("Parasite", 2019, 132), ("Quiz Show", 1994, 133), ("Ran", 1985, 160)]
 SERIES = {"s1": ("Severance", [("sea11", "Season 1", [("e11", "Good News", 1), ("e12", "Half Loop", 2), ("e13", "In Perpetuity", 3)]),
                                       ("sea12", "Season 2", [("e21", "Hello Ms Cobel", 1), ("e22", "Goodbye Mrs Selvig", 2)])]),
-          "s2": ("Tracker", [("sea21", "Season 1", [("e31", "Pilot", 1), ("e32", "Second", 2)])])}
+          "s2": ("Tracker", [("sea21", "Season 1", [("e31", "Pilot", 1), ("e32", "Second", 2)])]),
+          # s3: one season, overview and people; s4: no overview, no backdrop, no people; s5: no seasons;
+          # s6: two seasons, the first with ten episodes (long titles, no overview, no picture, watched, partial)
+          "s3": ("I Kill the Bear", [("sea31", "Season 1", [("e41", "The Hunt Begins", 1), ("e42", "Claws", 2), ("e43", "Winter Sleep", 3)])]),
+          "s4": ("Quiet Show", [("sea41", "Season 1", [("e51", "Only One", 1)])]),
+          "s5": ("Empty Series", []),
+          "s6": ("Ten Episodes", [("sea61", "Season 6", [
+              ("e61", "A Quick One, While He's Away", 1), ("e62", "Intermediate Disaster Recovery Planning", 2),
+              ("e63", "Good Damage", 3), ("e64", "Sunk Costs and the Long Road Home to Nowhere in Particular", 4),
+              ("e65", "Xerox of a Xerox of a Xerox", 5), ("e66", "The Horny Unicorn", 6), ("e67", "Angela", 7),
+              ("e68", "The View from Halfway Down", 8), ("e69", "Nice While It Lasted", 9), ("e70", "Epilogue", 10)]),
+              ("sea62", "Season 7", [("e71", "Bonus", 1)])])}
+EP_X = {"e62": {"ov": "A very long overview of an episode. " * 30}, "e63": {"played": True},
+        "e64": {"ov": "", "img": False}, "e65": {"pos": 300_000_000}, "e66": {"ov": "", "played": True},
+        "e67": {"img": False}, "e51": {"ov": ""}}
+
+
+def shown():
+    return {k: v for k, v in SERIES.items() if k in ("s1", "s2") or os.path.exists(os.path.join(d_dir, "more-series"))}
 
 
 def episode(sid, n_season, e):
     series, seasons = SERIES[sid]
     ep = item(e[0], e[1], mins=2, kind="Episode")
-    ep.update({"SeriesId": sid, "SeriesName": series, "ParentIndexNumber": n_season, "IndexNumber": e[2]})
+    x = EP_X.get(e[0], {})
+    if x.get("img") is False:
+        ep.pop("ImageTags", None)
+    if "ov" in x:
+        ep["Overview"] = x["ov"]
+    ep.update({"SeriesId": sid, "SeriesName": series, "ParentIndexNumber": n_season, "IndexNumber": e[2],
+               "PremiereDate": "2021-0%d-%02dT00:00:00.0000000Z" % (n_season, e[2] % 28 + 1)})
+    if "UserData" not in ep and x.get("played"):
+        ep["UserData"] = {"PlaybackPositionTicks": 0, "Played": True}
+    elif "UserData" not in ep and x.get("pos"):
+        ep["UserData"] = {"PlaybackPositionTicks": x["pos"], "Played": False}
     return ep
 
 
@@ -70,7 +98,7 @@ def person_item(i):
 
 
 def people_of(i):
-    if i == "t6":
+    if i in ("t6", "s4", "s5"):
         return []
     if os.path.exists(os.path.join(d_dir, "many-cast")):
         return [{"Id": "pm%d" % n, "Name": PEOPLE["pm%d" % n][0], "Type": "Actor" if n else "Director",
@@ -98,7 +126,7 @@ def person_titles(pid):
     return out
 
 
-NO_BACKDROP = {"t2", "t5"}
+NO_BACKDROP = {"t2", "t5", "s4"}
 
 LIBS = [("Movies", "movies"), ("Shows", "tvshows"), ("Music", "music")]
 
@@ -139,6 +167,8 @@ def item(i, name, year=None, mins=None, folder=False, poster=True, kind="Movie")
     if kind == "Episode":
         d["ParentBackdropImageTags"] = ["tag"]
         d["ParentBackdropItemId"] = "t3"
+    if i == "s4":
+        d["Overview"] = ""
     pos = os.path.join(d_dir, "pos-" + i)
     if os.path.exists(os.path.join(d_dir, "played-" + i)):
         d["UserData"] = {"PlaybackPositionTicks": 0, "Played": True}
@@ -293,8 +323,8 @@ class H(http.server.BaseHTTPRequestHandler):
             elif "searchTerm=" in self.path:
                 term = urllib.parse.unquote(self.path.split("searchTerm=")[1].split("&")[0]).lower()
                 found = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES) if term in t.lower()]
-                found += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items() if term in v[0].lower()]
-                found += [e for sid in SERIES for e in all_episodes(sid) if term in e["Name"].lower() or term in SERIES[sid][0].lower()]
+                found += [item(i, v[0], folder=True, kind="Series") for i, v in shown().items() if term in v[0].lower()]
+                found += [e for sid in shown() for e in all_episodes(sid) if term in e["Name"].lower() or term in SERIES[sid][0].lower()]
                 self.reply(200, {"Items": found[:60], "TotalRecordCount": len(found)})
             elif "ids=" in self.path:
                 i = self.path.split("ids=")[1].split("&")[0]
@@ -335,7 +365,7 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.reply(200, {"Items": items, "TotalRecordCount": len(names), "StartIndex": start})
             else:
                 items = [item("t%d" % n, t, y, m) for n, (t, y, m) in enumerate(TITLES)]
-                items += [item(i, v[0], folder=True, kind="Series") for i, v in SERIES.items()]
+                items += [item(i, v[0], folder=True, kind="Series") for i, v in shown().items()]
                 if os.path.exists(os.path.join(d, "boxset")):
                     items.insert(0, item("box1", "Space Collection", folder=True, kind="BoxSet"))
                 self.reply(200, {"Items": items, "TotalRecordCount": len(items)})

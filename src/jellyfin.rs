@@ -689,6 +689,8 @@ pub struct Item {
     pub backdrop_tag: Option<String>,
     /// `OfficialRating`, such as `PG-13` (`LOOK-15`).
     pub rating: String,
+    /// `PremiereDate` as `YYYY-MM-DD`: the air date of an episode (`GL-48`).
+    pub premiere: Option<String>,
 }
 
 /// Which item has the art to show behind this one, and its image tag (`LOOK-13`).
@@ -732,6 +734,9 @@ impl Item {
         v["Type"] = json!(self.kind);
         v["SeriesName"] = json!(self.series_name);
         v["OfficialRating"] = json!(self.rating);
+        if let Some(d) = &self.premiere {
+            v["PremiereDate"] = json!(d);
+        }
         v["UserData"] =
             json!({ "PlaybackPositionTicks": self.position_ticks, "Played": self.played });
         if let Some(s) = &self.series_id {
@@ -784,6 +789,10 @@ pub fn parse_items(v: &Value) -> Vec<Item> {
                         backdrop_id,
                         backdrop_tag,
                         rating: i["OfficialRating"].as_str().unwrap_or_default().to_owned(),
+                        premiere: i["PremiereDate"]
+                            .as_str()
+                            .and_then(|d| d.get(..10))
+                            .map(str::to_owned),
                     })
                 })
                 .collect()

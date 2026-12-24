@@ -200,6 +200,7 @@ pub struct App {
     pub hero_since: Instant,
     pub hero_prev: Option<Req>,
     pub hero_cur: Option<Req>,
+    pub ep_hero: crate::episode_list::EpHero,
     pub want_play: Option<Item>,
     pub bar_rects: Vec<Rect>,
     pub status: String,
@@ -342,6 +343,7 @@ impl App {
             hero_since: Instant::now(),
             hero_prev: None,
             hero_cur: None,
+            ep_hero: Default::default(),
             want_play: None,
             bar_rects: Vec::new(),
             status: String::new(),
@@ -562,6 +564,7 @@ impl App {
     /// A grid of what is inside `view`: a library or collection (paged), or, with `fixed`, a
     /// series' or season's episodes fetched whole (`GL-16`).
     pub fn open_list(&mut self, view: Item, fixed: bool) {
+        self.ep_hero.forget();
         let parent = self.lib.take().map(Box::new);
         let back_to = self.title.take().map(Box::new);
         self.reset_list();
@@ -856,7 +859,19 @@ impl App {
 
     fn act_library(&mut self, a: Action) {
         let (w, h) = self.design();
-        let (cols, vis) = (grid_cols(w), grid_view_rows(h));
+        let list = self.is_episode_list();
+        let (cols, vis) = if list {
+            (
+                1,
+                crate::episode_list::view_rows(
+                    h,
+                    crate::episode_list::HERO_H,
+                    crate::episode_list::COMPACT,
+                ),
+            )
+        } else {
+            (grid_cols(w), grid_view_rows(h))
+        };
         let total = self.data.borrow().lib_total.unwrap_or(0) as usize;
         let Some(lib) = &mut self.lib else { return };
         match a {
@@ -881,6 +896,7 @@ impl App {
                             lib.card = i;
                             lib.top = snap_top(lib.top, i / cols, vis);
                         }
+                        None if lib.fixed => {}
                         None => {
                             let x =
                                 grid_x0(w, cols) + (lib.card % cols) as f32 * CELL_W + CELL_W / 2.0;
@@ -1066,6 +1082,7 @@ impl App {
     pub fn animating(&self) -> bool {
         self.focus_since.elapsed() < Duration::from_millis(140)
             || self.hero_since.elapsed() < Duration::from_millis(170)
+            || self.ep_hero.fading()
             || anim::active()
             || self.images.busy()
             || matches!(self.screen, Screen::Player)
@@ -1504,7 +1521,17 @@ impl App {
         g.pop_clip();
     }
 
+    /// A season's or series' episodes: the list of `GL-48` under the hero of `GL-49`.
+    pub fn is_episode_list(&self) -> bool {
+        self.lib
+            .as_ref()
+            .is_some_and(|l| l.fixed && matches!(l.view.kind.as_str(), "Season" | "Series"))
+    }
+
     fn draw_library(&mut self, g: &mut Gfx, t: &mut Text, s: f32, w: f32, h: f32) {
+        if self.is_episode_list() {
+            return self.draw_season(g, t, s, w, h);
+        }
         let cols = grid_cols(w);
         let vis = grid_view_rows(h);
         let x0 = grid_x0(w, cols);

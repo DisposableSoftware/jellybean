@@ -2,11 +2,13 @@
 //! or an episode has `Play` (or `Resume from ...`); a series has a row of seasons.
 
 use crate::app::{App, CELL_W, Kind, SIDE, Screen, fmt_time};
+use crate::episode_list;
 use crate::gfx::{Gfx, Rect};
 use crate::images::Req;
 use crate::input::Action;
 use crate::listcard::{self, Row};
 use crate::nav::Dir;
+use crate::person::Frame;
 use crate::text::Text;
 use crate::theme::*;
 use gtk::glib;
@@ -35,6 +37,7 @@ use crate::gfx::Color;
 pub struct Net {
     item: Option<Item>,
     seasons: Option<Vec<Item>>,
+    episodes: Option<Vec<Item>>,
     people: Option<Vec<Person>>,
     played: Option<Result<bool, String>>,
 }
@@ -51,14 +54,22 @@ struct Lay {
     y_over: f32,
     over: Option<std::rc::Rc<crate::text::Shaped>>,
     y_body: f32,
+    y_row: f32,
+    row_h: f32,
     cast_y: f32,
 }
 
 pub struct Title {
     pub item: Item,
     pub seasons: Option<Vec<Item>>,
-    /// The focused button, or the focused season.
+    /// All the series' episodes, in order across seasons (`GL-46`).
+    pub episodes: Option<Vec<Item>>,
+    /// The focused button.
     pub focus: usize,
+    /// `Some(i)` while the seasons or episodes row has the focus, `i` the season or episode.
+    pub body: Option<usize>,
+    pub body_at: usize,
+    vwant: std::cell::Cell<f32>,
     /// `Some(row)` while the options list is open (`GL-41`).
     pub menu: Option<usize>,
     pub error: Option<String>,
@@ -88,7 +99,11 @@ impl Title {
         Self {
             item,
             seasons: None,
+            episodes: None,
             focus: 0,
+            body: None,
+            body_at: 0,
+            vwant: std::cell::Cell::new(0.0),
             menu: None,
             error: None,
             scroll: 0.0,
@@ -103,6 +118,147 @@ impl Title {
 
     pub fn is_series(&self) -> bool {
         self.item.kind == "Series"
+    }
+
+    /// The first read of the episodes, tracked so the page drops it with itself.
+    fn fetch_episodes(&mut self, srv: &Rc<crate::app::Srv>) {
+        let (srv, net, id) = (srv.clone(), self.net.clone(), self.item.id.clone());
+        self.tasks
+            .push(glib::MainContext::default().spawn_local(async move {
+                let r = srv
+                    .client
+                    .episodes(&srv.address, &srv.token, &srv.user_id, &id, None)
+                    .await;
+                net.borrow_mut().episodes = Some(r.unwrap_or_default());
+            }));
+    }
+
+    /// A later read, after the reports of the player reached the server; a failure keeps the
+    /// list on the page.
+    fn fetch_episodes_untracked(
+        &self,
+        srv: &Rc<crate::app::Srv>,
+        pending: Rc<std::cell::Cell<u32>>,
+    ) {
+        let (srv, net, id) = (srv.clone(), self.net.clone(), self.item.id.clone());
+        glib::MainContext::default().spawn_local(async move {
+            for _ in 0..40 {
+                if pending.get() == 0 {
+                    break;
+                }
+                glib::timeout_future(Duration::from_millis(50)).await;
+            }
+            if let Ok(list) = srv
+                .client
+                .episodes(&srv.address, &srv.token, &srv.user_id, &id, None)
+                .await
+            {
+                net.borrow_mut().episodes = Some(list);
+            }
+        });
+    }
+
+    /// Both lists of a series are here.
+    fn loaded(&self) -> bool {
+        self.seasons.is_some() && self.episodes.is_some()
+    }
+
+    /// What the row under the buttons holds (`GL-46`).
+    pub fn body_kind(&self) -> Body {
+        if !self.is_series() {
+            return Body::None;
+        }
+        let (Some(seasons), Some(eps)) = (&self.seasons, &self.episodes) else {
+            return Body::Loading;
+        };
+        if seasons.len() > 1 {
+            Body::Seasons(seasons.len())
+        } else if !eps.is_empty() {
+            Body::Episodes(eps.len())
+        } else {
+            Body::Empty
+        }
+    }
+
+    pub fn body_len(&self) -> usize {
+        match self.body_kind() {
+            Body::Seasons(n) | Body::Episodes(n) => n,
+            _ => 0,
+        }
+    }
+
+    /// The episode the primary button plays, on a series page.
+    pub fn next_up(&self) -> Option<&Item> {
+        let eps = self.episodes.as_ref()?;
+        next_up(eps).and_then(|i| eps.get(i))
+    }
+
+    /// The labels of the buttons: the item's own, or those of the next-up episode.
+    pub fn buttons(&self) -> Vec<String> {
+        if self.is_series() {
+            self.next_up().map(series_labels).unwrap_or_default()
+        } else {
+            button_labels(&self.item)
+        }
+    }
+
+    /// The item `accept` on a button plays.
+    fn playable(&self) -> Option<Item> {
+        let it = if self.is_series() {
+            self.next_up()?
+        } else {
+            &self.item
+        };
+        Some(play_item(it, self.focus == 1))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Body {
+    None,
+    Loading,
+    Seasons(usize),
+    Episodes(usize),
+    Empty,
+}
+
+/// Where a series goes on: the first episode in progress, else the one after the last
+/// watched, else the first; specials only when there is nothing else (`GL-46`).
+pub fn next_up(eps: &[Item]) -> Option<usize> {
+    let regular: Vec<usize> = (0..eps.len())
+        .filter(|i| eps[*i].season != Some(0))
+        .collect();
+    let pool: Vec<usize> = if regular.is_empty() {
+        (0..eps.len()).collect()
+    } else {
+        regular
+    };
+    if let Some(i) = pool
+        .iter()
+        .find(|i| eps[**i].position_ticks > 0 && !eps[**i].played)
+    {
+        return Some(*i);
+    }
+    match pool.iter().rposition(|i| eps[*i].played) {
+        Some(k) => Some(*pool.get(k + 1).unwrap_or(&pool[0])),
+        None => pool.first().copied(),
+    }
+}
+
+/// `Play S1 E2`, or `Resume S1 E2 from 0:12:03` and `Play from the start` (`GL-46`).
+pub fn series_labels(ep: &Item) -> Vec<String> {
+    let which = match (ep.season, ep.episode) {
+        (Some(s), Some(e)) => format!(" S{s} E{e}"),
+        _ => String::new(),
+    };
+    let r = resume_seconds(ep);
+    if r > 0.0 {
+        vec![
+            format!("Resume{which} from {}", fmt_time(r)),
+            "Play from the start".to_owned(),
+        ]
+    } else {
+        vec![format!("Play{which}")]
     }
 }
 
@@ -187,18 +343,40 @@ fn eyebrow(item: &Item) -> String {
     parts.join("  ·  ")
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum MenuAct {
+    GoSeries,
+    Played,
+    Cancel,
+}
+
+/// The options of a page: an episode links up to its series (`GL-47`), then the watched
+/// state (`GL-41`).
+fn menu_acts(item: &Item) -> Vec<MenuAct> {
+    let mut v = Vec::new();
+    if item.kind == "Episode" && item.series_id.is_some() {
+        v.push(MenuAct::GoSeries);
+    }
+    v.push(MenuAct::Played);
+    v.push(MenuAct::Cancel);
+    v
+}
+
 fn menu_rows(item: &Item) -> Vec<Row> {
-    vec![
-        Row::choice(
-            if item.played {
-                "Mark as unwatched"
-            } else {
-                "Mark as watched"
-            },
-            false,
-        ),
-        Row::choice("Cancel", false),
-    ]
+    menu_acts(item)
+        .into_iter()
+        .map(|a| {
+            Row::choice(
+                match a {
+                    MenuAct::GoSeries => "Go to series",
+                    MenuAct::Played if item.played => "Mark as unwatched",
+                    MenuAct::Played => "Mark as watched",
+                    MenuAct::Cancel => "Cancel",
+                },
+                false,
+            )
+        })
+        .collect()
 }
 
 impl App {
@@ -225,7 +403,13 @@ impl App {
                     .item_detail(&srv.address, &srv.token, &srv.user_id, &id)
                     .await
                 {
-                    Ok((_, people)) => net.borrow_mut().people = Some(order_cast(people)),
+                    Ok((item, people)) => {
+                        let mut n = net.borrow_mut();
+                        if item.kind == "Series" {
+                            n.item = Some(item);
+                        }
+                        n.people = Some(order_cast(people));
+                    }
                     Err(jellybean::jellyfin::Error::Unauthorized) => {
                         data.borrow_mut().session_ended = true;
                     }
@@ -247,6 +431,7 @@ impl App {
                     }
                     net.borrow_mut().seasons = Some(list);
                 }));
+            title.fetch_episodes(&self.srv);
         }
         self.title = Some(title);
         self.screen = Screen::Title;
@@ -274,16 +459,31 @@ impl App {
                 net.borrow_mut().item = Some(item);
             }
         });
+        if title.is_series() {
+            title.fetch_episodes_untracked(&self.srv, self.pending_reports.clone());
+        }
+    }
+
+    /// Reads a series' episodes again: after the player, after a change of the watched state,
+    /// and on coming back to the page (`GL-46`).
+    pub fn refresh_episodes(&mut self) {
+        if let Some(t) = &self.title
+            && t.is_series()
+        {
+            t.fetch_episodes_untracked(&self.srv, self.pending_reports.clone());
+        }
     }
 
     /// Takes what the network left for the page.
     pub fn update_title(&mut self) {
         let Some(title) = &mut self.title else { return };
         let mut net = title.net.borrow_mut();
+        let was_loaded = title.loaded();
         if let Some(item) = net.item.take() {
             title.item = item;
             self.dirty = true;
         }
+        let mut again = false;
         if let Some(r) = net.played.take() {
             match r {
                 Ok(played) => {
@@ -292,29 +492,35 @@ impl App {
                         title.item.position_ticks = 0;
                     }
                     title.error = None;
-                    title.focus = title.focus.min(button_labels(&title.item).len() - 1);
+                    again = title.is_series();
                 }
                 Err(e) => title.error = Some(e),
             }
             self.dirty = true;
         }
-        let seasons = net.seasons.take();
+        if let Some(list) = net.seasons.take() {
+            title.seasons = Some(list);
+            self.dirty = true;
+        }
+        if let Some(list) = net.episodes.take() {
+            title.episodes = Some(list);
+            self.dirty = true;
+        }
         if let Some(people) = net.people.take() {
             title.people = people;
             self.dirty = true;
         }
         drop(net);
-        if let Some(list) = seasons {
-            self.dirty = true;
-            if let [only] = list.as_slice() {
-                let season = only.clone();
-                self.title = None;
-                self.open_list(season, true);
-                return;
-            }
-            if let Some(t) = &mut self.title {
-                t.seasons = Some(list);
-            }
+        title.focus = title.focus.min(title.buttons().len().saturating_sub(1));
+        let n_body = title.body_len();
+        if title.body.is_some() {
+            title.body = (n_body > 0).then(|| title.body.unwrap_or(0).min(n_body - 1));
+        }
+        if title.loaded() && !was_loaded && title.buttons().is_empty() && n_body > 0 {
+            title.body = Some(0);
+        }
+        if again {
+            self.refresh_episodes();
         }
     }
 
@@ -322,12 +528,43 @@ impl App {
         let Some(t) = &self.title else {
             return String::new();
         };
-        match (t.menu, t.is_series()) {
-            (Some(m), _) => format!("title menu {m}"),
-            (None, _) if t.cast.is_some() => format!("title cast {}", t.cast.unwrap_or(0)),
-            (None, true) => format!("title season {}", t.focus),
-            (None, false) => format!("title button {}", t.focus),
+        match (t.menu, t.cast, t.body) {
+            (Some(m), _, _) => format!("title menu {m}"),
+            (None, Some(c), _) => format!("title cast {c}"),
+            (None, None, Some(i)) if matches!(t.body_kind(), Body::Seasons(_)) => {
+                format!("title season {i}")
+            }
+            (None, None, Some(i)) => format!("title episode {i}"),
+            _ => format!("title button {}", t.focus),
         }
+    }
+
+    /// The series page of the episode on screen, over it (`GL-47`); from the series page it
+    /// came from, this is `back`.
+    fn go_to_series(&mut self) {
+        let Some(t) = &self.title else { return };
+        let Some(id) = t.item.series_id.clone() else {
+            return;
+        };
+        if matches!(self.trail.last(), Some(Frame::Title(p)) if p.item.id == id) {
+            return self.act_title(Action::Back);
+        }
+        let stub = Item {
+            id,
+            name: t.item.series_name.clone(),
+            kind: "Series".to_owned(),
+            is_folder: true,
+            ..Item::default()
+        };
+        self.open_over(stub);
+    }
+
+    /// Opens `item`'s page over this one, which `back` brings back.
+    fn open_over(&mut self, item: Item) {
+        if let Some(t) = self.title.take() {
+            self.trail.push(Frame::Title(Box::new(t)));
+        }
+        self.open_title(item);
     }
 
     pub fn act_title(&mut self, a: Action) {
@@ -337,29 +574,34 @@ impl App {
             return;
         };
         if let Some(m) = title.menu {
+            let acts = menu_acts(&title.item);
             match a {
                 Action::Move(d @ (Dir::Up | Dir::Down)) => {
                     title.menu = Some(listcard::step(&menu_rows(&title.item), m, d == Dir::Down));
                 }
                 Action::Accept => {
                     title.menu = None;
-                    if m == 0 {
-                        let want = !title.item.played;
-                        let (srv, net, id) =
-                            (self.srv.clone(), title.net.clone(), title.item.id.clone());
-                        glib::MainContext::default().spawn_local(async move {
-                            let r = srv
-                                .client
-                                .set_played(&srv.address, &srv.token, &srv.user_id, &id, want)
-                                .await;
-                            net.borrow_mut().played = Some(match r {
-                                Ok(()) => Ok(want),
-                                Err(e) => Err(format!(
-                                    "Can't change the watched state: {}",
-                                    e.describe(&srv.name)
-                                )),
+                    match acts.get(m) {
+                        Some(MenuAct::Played) => {
+                            let want = !title.item.played;
+                            let (srv, net, id) =
+                                (self.srv.clone(), title.net.clone(), title.item.id.clone());
+                            glib::MainContext::default().spawn_local(async move {
+                                let r = srv
+                                    .client
+                                    .set_played(&srv.address, &srv.token, &srv.user_id, &id, want)
+                                    .await;
+                                net.borrow_mut().played = Some(match r {
+                                    Ok(()) => Ok(want),
+                                    Err(e) => Err(format!(
+                                        "Can't change the watched state: {}",
+                                        e.describe(&srv.name)
+                                    )),
+                                });
                             });
-                        });
+                        }
+                        Some(MenuAct::GoSeries) => self.go_to_series(),
+                        _ => {}
                     }
                 }
                 Action::Back => title.menu = None,
@@ -368,11 +610,19 @@ impl App {
             }
             return;
         }
+        let n_cast = title.people.len();
+        let n_btn = title.buttons().len();
+        let kind = title.body_kind();
+        let n_body = title.body_len();
         let series = title.is_series();
-        let (n_cast, n_btn) = (title.people.len(), button_labels(&title.item).len());
-        let at_bottom = series || title.focus + 1 >= n_btn;
+        let ready = !series || title.loaded();
         match a {
-            Action::Move(Dir::Up) if title.cast.is_some() => title.cast = None,
+            Action::Move(Dir::Up) if title.cast.is_some() => {
+                title.cast = None;
+                if n_body > 0 {
+                    title.body = Some(title.body_at.min(n_body - 1));
+                }
+            }
             Action::Move(d @ (Dir::Left | Dir::Right)) if title.cast.is_some() => {
                 let cur = title.cast.unwrap_or(0);
                 let next = if d == Dir::Left {
@@ -385,8 +635,47 @@ impl App {
                 let left = SIDE + ROOM + next as f32 * CAST_W;
                 title.cast_scroll = reveal(title.cast_scroll, left, left + CAST_W, w);
             }
-            Action::Move(Dir::Down) if title.cast.is_none() && n_cast > 0 && at_bottom => {
-                if !series || title.seasons.is_some() {
+            Action::Move(Dir::Down) if title.cast.is_some() => {}
+            Action::Move(Dir::Up) if title.body.is_some() => {
+                let i = title.body.unwrap_or(0);
+                if matches!(kind, Body::Episodes(_)) && i > 0 {
+                    title.body = Some(i - 1);
+                    title.body_at = i - 1;
+                } else if n_btn > 0 {
+                    title.body = None;
+                }
+            }
+            Action::Move(Dir::Down) if title.body.is_some() => {
+                let i = title.body.unwrap_or(0);
+                if matches!(kind, Body::Episodes(_)) && i + 1 < n_body {
+                    title.body = Some(i + 1);
+                    title.body_at = i + 1;
+                } else if n_cast > 0 {
+                    title.body = None;
+                    title.cast = Some(title.cast_at.min(n_cast - 1));
+                }
+            }
+            Action::Move(d @ (Dir::Left | Dir::Right))
+                if title.body.is_some() && matches!(kind, Body::Seasons(_)) =>
+            {
+                let cur = title.body.unwrap_or(0);
+                let next = if d == Dir::Left {
+                    cur.saturating_sub(1)
+                } else {
+                    (cur + 1).min(n_body - 1)
+                };
+                title.body = Some(next);
+                title.body_at = next;
+                let left = SIDE + ROOM + next as f32 * CELL_W;
+                title.scroll = reveal(title.scroll, left, left + CELL_W, w);
+            }
+            Action::Move(Dir::Up) => title.focus = title.focus.saturating_sub(1),
+            Action::Move(Dir::Down) if ready => {
+                if title.focus + 1 < n_btn {
+                    title.focus += 1;
+                } else if n_body > 0 {
+                    title.body = Some(title.body_at.min(n_body - 1));
+                } else if n_cast > 0 {
                     title.cast = Some(title.cast_at.min(n_cast - 1));
                 }
             }
@@ -394,32 +683,27 @@ impl App {
                 let who = title.people[title.cast.unwrap_or(0)].clone();
                 self.open_person(who);
             }
-            Action::Move(Dir::Up) if !series => title.focus = title.focus.saturating_sub(1),
-            Action::Move(Dir::Down) if !series => {
-                title.focus = (title.focus + 1).min(n_btn - 1);
-            }
-            Action::Move(d @ (Dir::Left | Dir::Right)) if series => {
-                let n = title.seasons.as_ref().map_or(0, Vec::len);
-                if n > 0 {
-                    title.focus = if d == Dir::Left {
-                        title.focus.saturating_sub(1)
-                    } else {
-                        (title.focus + 1).min(n - 1)
-                    };
-                    let left = SIDE + ROOM + title.focus as f32 * CELL_W;
-                    title.scroll = reveal(title.scroll, left, left + CELL_W, w);
-                }
-                self.focus_since = Instant::now();
-            }
-            Action::Accept if series => {
-                if let Some(season) = title.seasons.as_ref().and_then(|l| l.get(title.focus)) {
-                    let season = season.clone();
-                    self.open_list(season, true);
+            Action::Accept if title.body.is_some() => {
+                let i = title.body.unwrap_or(0);
+                match kind {
+                    Body::Seasons(_) => {
+                        if let Some(season) = title.seasons.as_ref().and_then(|l| l.get(i)) {
+                            let season = season.clone();
+                            self.open_list(season, true);
+                        }
+                    }
+                    _ => {
+                        if let Some(ep) = title.episodes.as_ref().and_then(|l| l.get(i)) {
+                            let ep = ep.clone();
+                            self.open_over(ep);
+                        }
+                    }
                 }
             }
             Action::Accept => {
-                let it = play_item(&title.item, title.focus == 1);
-                self.start_play(it);
+                if let Some(it) = title.playable() {
+                    self.start_play(it);
+                }
             }
             Action::Options => title.menu = Some(0),
             Action::Back => {
@@ -479,7 +763,10 @@ impl App {
     }
 
     /// Where each part of the page sits, in design px (`LOOK-15`, `GL-101`).
-    fn title_layout(&self, t: &mut Text, s: f32, w: f32, item: &Item, series: bool) -> Lay {
+    fn title_layout(&self, t: &mut Text, s: f32, w: f32, title: &Title) -> Lay {
+        let item = &title.item;
+        let series = title.is_series();
+        let n_btn = title.buttons().len();
         let has_backdrop = item.backdrop_id.is_some() && item.backdrop_tag.is_some();
         let poster_mode = !has_backdrop && item.poster_tag.is_some();
         let lead = SIDE + ROOM;
@@ -515,15 +802,23 @@ impl App {
         if let Some(sh) = &over {
             y += sh.height / s + 24.0;
         }
-        let (y_body, body_h) = if series {
-            let y = y.max(if poster_mode {
-                36.0 + POSTER.1 + 16.0
-            } else {
-                0.0
-            });
-            (y, 44.0 + GRID_POSTER.1 + 58.0)
+        let y_body = y;
+        let floor = if poster_mode {
+            36.0 + POSTER.1 + 16.0
         } else {
-            (y, button_labels(item).len() as f32 * (BUTTON_H + 12.0))
+            0.0
+        };
+        let btn_end = y_body + n_btn as f32 * (BUTTON_H + 12.0);
+        let body_h = match title.body_kind() {
+            Body::None => 0.0,
+            Body::Seasons(_) => 44.0 + GRID_POSTER.1 + 58.0,
+            Body::Episodes(n) => 44.0 + n as f32 * episode_list::FULL.pitch(),
+            Body::Loading | Body::Empty => 44.0 + LINE + 8.0,
+        };
+        let y_row = if series {
+            btn_end.max(floor) + 8.0
+        } else {
+            btn_end
         };
         Lay {
             poster_mode,
@@ -537,7 +832,9 @@ impl App {
             y_over,
             over,
             y_body,
-            cast_y: (y_body + body_h + 8.0).max(if poster_mode {
+            y_row,
+            row_h: body_h,
+            cast_y: (y_row + body_h + 8.0).max(if poster_mode {
                 36.0 + POSTER.1 + 24.0
             } else {
                 0.0
@@ -551,20 +848,36 @@ impl App {
         let (focus, menu, error, scroll) =
             (title.focus, title.menu, title.error.clone(), title.scroll);
         let seasons = title.seasons.clone();
+        let episodes = title.episodes.clone();
         let (people, cast, cast_scroll) = (title.people.clone(), title.cast, title.cast_scroll);
-        let series = title.is_series();
-        let lay = self.title_layout(t, s, w, &item, series);
+        let (body, kind) = (title.body, title.body_kind());
+        let buttons = title.buttons();
+        let lay = self.title_layout(t, s, w, title);
         let lead = SIDE + ROOM;
-        let page_h = if people.is_empty() {
-            0.0
+        let bottom = if people.is_empty() {
+            lay.y_row + lay.row_h
         } else {
             lay.cast_y + CAST_ROW_H
         };
+        let prev = title.vwant.get();
         let want = if cast.is_some() {
-            (page_h + 8.0 - h).max(0.0)
+            (bottom + 8.0 - h).max(0.0)
+        } else if let (Some(i), Body::Episodes(_)) = (body, kind) {
+            let top = lay.y_row + 44.0 + i as f32 * episode_list::FULL.pitch();
+            let bot = top + episode_list::FULL.row_h();
+            if bot + 16.0 - prev > h {
+                bot + 16.0 - h
+            } else if top - 16.0 < prev {
+                (top - 16.0).max(0.0)
+            } else {
+                prev
+            }
+        } else if body.is_some() {
+            (lay.y_row + lay.row_h + 8.0 - h).max(0.0)
         } else {
             0.0
         };
+        title.vwant.set(want);
         let vs = crate::anim::follow(K_TITLE_Y, want);
         g.push_xf(1.0, 0.0, -vs * s);
         let has_backdrop = item.backdrop_id.is_some() && item.backdrop_tag.is_some();
@@ -623,28 +936,39 @@ impl App {
         if let Some(sh) = &lay.over {
             t.draw(g, sh, x0 * s, lay.y_over * s, TEXT);
         }
-        let on_row = menu.is_none() && cast.is_none();
-        if series {
-            let seasons_focus = if cast.is_some() { usize::MAX } else { focus };
-            self.draw_seasons(
+        let on_row = menu.is_none() && cast.is_none() && body.is_none();
+        let body = body.filter(|_| menu.is_none() && cast.is_none());
+        match kind {
+            Body::Seasons(_) => self.draw_seasons(
                 g,
                 t,
                 s,
                 w,
-                lay.y_body,
+                lay.y_row,
                 seasons.as_deref(),
-                seasons_focus,
+                body.unwrap_or(usize::MAX),
                 scroll,
-            );
-        } else {
-            let mut y = lay.y_body;
-            for (i, label) in button_labels(&item).iter().enumerate() {
-                let sh = t.shape(label, BODY * s, 700, None, 1);
-                let bw = (sh.width / s + 80.0).max(260.0);
-                let r = Rect::new(x0 * s, y * s, bw * s, BUTTON_H * s);
-                Self::button(g, t, s, r, label, i == 0, on_row && focus == i);
-                y += BUTTON_H + 12.0;
-            }
+            ),
+            Body::Episodes(_) => self.draw_episodes(
+                g,
+                t,
+                s,
+                (w, h, vs),
+                lay.y_row,
+                episodes.as_deref().unwrap_or(&[]),
+                body,
+            ),
+            Body::Loading => self.draw_row_note(g, t, s, lay.y_row, "Episodes", "Loading"),
+            Body::Empty => self.draw_row_note(g, t, s, lay.y_row, "Episodes", "No episodes"),
+            Body::None => {}
+        }
+        let mut y = lay.y_body;
+        for (i, label) in buttons.iter().enumerate() {
+            let sh = t.shape(label, BODY * s, 700, None, 1);
+            let bw = (sh.width / s + 80.0).max(260.0);
+            let r = Rect::new(x0 * s, y * s, bw * s, BUTTON_H * s);
+            Self::button(g, t, s, r, label, i == 0, on_row && focus == i);
+            y += BUTTON_H + 12.0;
         }
         if !people.is_empty() {
             self.draw_cast(
@@ -813,6 +1137,50 @@ impl App {
         }
     }
 
+    fn draw_row_note(&mut self, g: &mut Gfx, t: &mut Text, s: f32, y: f32, head: &str, note: &str) {
+        let hd = t.shape(head, ROW_TITLE * s, 800, None, 1);
+        t.draw(g, &hd, (SIDE + ROOM) * s, (y + 4.0) * s, TEXT);
+        let sh = t.shape(note, BODY * s, 700, None, 1);
+        t.draw(
+            g,
+            &sh,
+            (SIDE + ROOM) * s,
+            (y + ROW_TITLE * 1.25 + 16.0) * s,
+            SUBTEXT0,
+        );
+    }
+
+    /// The `Episodes` rows of a one-season series page (`GL-46`, `GL-48`).
+    #[allow(clippy::too_many_arguments)]
+    fn draw_episodes(
+        &mut self,
+        g: &mut Gfx,
+        t: &mut Text,
+        s: f32,
+        (w, h, vs): (f32, f32, f32),
+        y: f32,
+        eps: &[Item],
+        focus: Option<usize>,
+    ) {
+        let hd = t.shape("Episodes", ROW_TITLE * s, 800, None, 1);
+        t.draw(g, &hd, (SIDE + ROOM) * s, (y + 4.0) * s, TEXT);
+        let (x, rw) = (SIDE + ROOM, w - 2.0 * (SIDE + ROOM));
+        let pitch = episode_list::FULL.pitch();
+        for (i, ep) in eps.iter().enumerate() {
+            let ry = y + 44.0 + i as f32 * pitch;
+            if ry + pitch < vs - 8.0 || ry > vs + h + 8.0 || focus == Some(i) {
+                continue;
+            }
+            self.episode_row(g, t, s, (x, ry, rw), ep, true, None);
+        }
+        if let Some(i) = focus
+            && let Some(ep) = eps.get(i)
+        {
+            let ry = y + 44.0 + i as f32 * pitch;
+            self.episode_row(g, t, s, (x, ry, rw), ep, true, Some(0x9_0000 + i as u64));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn draw_seasons(
         &mut self,
@@ -935,5 +1303,85 @@ mod tests {
         it.played = true;
         assert_eq!(label(&menu_rows(&it)[0]), "Mark as unwatched");
         assert_eq!(label(&menu_rows(&it)[1]), "Cancel");
+        it.kind = "Episode".into();
+        it.series_id = Some("s".into());
+        assert_eq!(label(&menu_rows(&it)[0]), "Go to series");
+    }
+
+    fn ep(id: &str, season: i64, n: i64) -> Item {
+        Item {
+            id: id.into(),
+            kind: "Episode".into(),
+            season: Some(season),
+            episode: Some(n),
+            series_id: Some("s".into()),
+            ..Item::default()
+        }
+    }
+
+    #[test]
+    fn the_next_up_episode_follows_the_rule() {
+        let mut eps = vec![ep("a", 1, 1), ep("b", 1, 2), ep("c", 1, 3)];
+        assert_eq!(next_up(&eps), Some(0), "nothing watched: the first");
+        eps[0].played = true;
+        assert_eq!(next_up(&eps), Some(1), "after the last watched");
+        eps[2].position_ticks = 5;
+        assert_eq!(next_up(&eps), Some(2), "one in progress wins");
+        eps[2].position_ticks = 0;
+        eps[1].played = true;
+        eps[2].played = true;
+        assert_eq!(next_up(&eps), Some(0), "all watched: the first");
+        assert_eq!(next_up(&[]), None);
+        let mut sp = vec![ep("sp", 0, 1), ep("a", 1, 1)];
+        assert_eq!(next_up(&sp), Some(1), "specials are skipped");
+        sp.remove(1);
+        assert_eq!(next_up(&sp), Some(0), "unless they are all there is");
+    }
+
+    #[test]
+    fn the_series_buttons_name_the_episode() {
+        let mut e = ep("a", 1, 2);
+        assert_eq!(series_labels(&e), ["Play S1 E2"]);
+        e.position_ticks = 3723 * 10_000_000;
+        assert_eq!(
+            series_labels(&e),
+            ["Resume S1 E2 from 1:02:03", "Play from the start"]
+        );
+    }
+
+    #[test]
+    fn the_row_under_the_buttons_follows_the_lists() {
+        let mut t = Title::new(Item {
+            kind: "Series".into(),
+            ..Item::default()
+        });
+        assert_eq!(t.body_kind(), Body::Loading);
+        t.seasons = Some(vec![ep("s1", 1, 0)]);
+        t.episodes = Some(vec![ep("a", 1, 1), ep("b", 1, 2)]);
+        assert_eq!(t.body_kind(), Body::Episodes(2), "one season: its episodes");
+        t.seasons = Some(vec![ep("s0", 0, 0), ep("s1", 1, 0)]);
+        assert_eq!(t.body_kind(), Body::Seasons(2));
+        t.seasons = Some(Vec::new());
+        t.episodes = Some(Vec::new());
+        assert_eq!(t.body_kind(), Body::Empty);
+        assert_eq!(
+            (t.body_len(), t.buttons().len()),
+            (0, 0),
+            "no row, no button"
+        );
+        assert_eq!(Title::new(movie()).body_kind(), Body::None);
+    }
+
+    #[test]
+    fn an_episode_links_up_to_its_series() {
+        let e = ep("a", 1, 1);
+        assert_eq!(
+            menu_acts(&e),
+            [MenuAct::GoSeries, MenuAct::Played, MenuAct::Cancel]
+        );
+        let mut orphan = e.clone();
+        orphan.series_id = None;
+        assert_eq!(menu_acts(&orphan), [MenuAct::Played, MenuAct::Cancel]);
+        assert_eq!(menu_acts(&movie()), [MenuAct::Played, MenuAct::Cancel]);
     }
 }
