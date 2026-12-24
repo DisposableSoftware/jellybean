@@ -6,7 +6,6 @@ use crate::gfx::{Gfx, Rect};
 use crate::text::Text;
 use crate::theme::*;
 
-#[allow(dead_code)] // the player lists use the rest (`GL-43`)
 pub enum Row {
     /// A heading over the rows that follow; the focus skips it.
     Head(String),
@@ -24,7 +23,6 @@ impl Row {
         }
     }
 
-    #[allow(dead_code)]
     pub fn selectable(&self) -> bool {
         matches!(self, Row::Choice { .. })
     }
@@ -48,7 +46,6 @@ pub fn step(rows: &[Row], from: usize, down: bool) -> usize {
 }
 
 /// The first choice, for the focus when the list opens.
-#[allow(dead_code)]
 pub fn first_choice(rows: &[Row]) -> usize {
     rows.iter().position(Row::selectable).unwrap_or(0)
 }

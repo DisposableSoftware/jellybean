@@ -112,6 +112,11 @@ pub fn mpv_subtitle_id(info: &PlayInfo, index: i64) -> Option<i64> {
         .map(|p| p as i64 + 1)
 }
 
+/// The languages the subtitle finder steps through (`PLAY-15`): Settings' list without `Server default`.
+pub const SUBTITLE_SEARCH_LANGUAGES: [&str; 12] = [
+    "eng", "fra", "deu", "spa", "ita", "por", "nld", "swe", "rus", "jpn", "kor", "zho",
+];
+
 /// The three-letter code Jellyfin's subtitle search takes (`PLAY-15`).
 pub fn search_language(code: &str) -> String {
     let c = code.to_ascii_lowercase();
@@ -135,7 +140,7 @@ pub fn search_language(code: &str) -> String {
 
 /// The next language in Settings' list after `current` (`PLAY-15`).
 pub fn next_search_language(current: &str) -> String {
-    let list = crate::settings::SUBTITLE_SEARCH_LANGUAGES;
+    let list = SUBTITLE_SEARCH_LANGUAGES;
     let at = list.iter().position(|l| *l == current);
     list[at.map_or(0, |i| (i + 1) % list.len())].to_owned()
 }
@@ -256,8 +261,14 @@ fn first_in_language(streams: &[Stream], kind: StreamKind, language: &str) -> Op
 
 /// What plays at first, with the user's preferences in front of the server's default
 /// (`PLAY-12`).
-pub fn first_choice(info: &PlayInfo) -> (Option<i64>, Option<i64>) {
-    first_choice_with(info, &crate::settings::track_prefs())
+/// The preferences in `config.ini` as the app started (the GL app has no live settings).
+pub fn prefs_from_config() -> Prefs {
+    let c = crate::config::get();
+    Prefs {
+        audio_language: c.audio_language.clone(),
+        subtitle_language: c.subtitle_language.clone(),
+        subtitles: c.subtitles,
+    }
 }
 
 pub fn first_choice_with(info: &PlayInfo, prefs: &Prefs) -> (Option<i64>, Option<i64>) {

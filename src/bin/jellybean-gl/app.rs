@@ -173,6 +173,7 @@ pub struct App {
     pub screen: Screen,
     pub player: Option<Player>,
     pub title: Option<crate::title::Title>,
+    pub steps: crate::episodes::Steps,
     pub images: Images,
     pub focus_since: Instant,
     pub width: i32,
@@ -304,6 +305,7 @@ impl App {
             screen: Screen::Home,
             player: None,
             title: None,
+            steps: Default::default(),
             images,
             focus_since: Instant::now(),
             width,
@@ -483,10 +485,7 @@ impl App {
                     start_ticks: item.position_ticks,
                     ..PlaybackRequest::default()
                 };
-                let r = srv
-                    .client
-                    .playback_info_for(&srv.address, &srv.token, &srv.user_id, &item.id, &req)
-                    .await;
+                let r = crate::playinfo::ask(&srv, &item.id, req, false).await;
                 data.borrow_mut().play = Some(r.map_err(|e| e.describe("the server")));
             });
         }
@@ -881,6 +880,7 @@ impl App {
                 if let Some(old) = &self.player {
                     np.item = old.item.clone();
                 }
+                np.attach(self.srv.clone(), self.steps.note.take());
                 self.player = Some(np);
             }
             Err(e) => {
@@ -934,7 +934,7 @@ impl App {
         self.dirty = true;
     }
 
-    fn spawn_report(&self, kind: ReportKind, report: jellybean::jellyfin::Report) {
+    pub fn spawn_report(&self, kind: ReportKind, report: jellybean::jellyfin::Report) {
         let (srv, pending) = (self.srv.clone(), self.pending_reports.clone());
         pending.set(pending.get() + 1);
         glib::MainContext::default().spawn_local(async move {
@@ -948,6 +948,7 @@ impl App {
 
     /// Tells the server how playback is going (`GL-17`).
     pub fn tick_player(&mut self) {
+        self.tick_steps();
         let due = self
             .player
             .as_mut()

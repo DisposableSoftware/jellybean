@@ -2,13 +2,16 @@
 //! OpenGL context, our own scene and focus, libmpv drawing into the same context.
 
 mod app;
+mod episodes;
 mod gfx;
 mod hud;
 mod images;
 mod input;
 mod listcard;
 mod nav;
+mod picker;
 mod player;
+mod playinfo;
 mod text;
 mod theme;
 mod title;

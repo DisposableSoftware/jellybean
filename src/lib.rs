@@ -11,3 +11,4 @@ pub mod mpv;
 pub mod perf;
 #[cfg(test)]
 mod test_support;
+pub mod tracks;
