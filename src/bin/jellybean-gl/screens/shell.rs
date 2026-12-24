@@ -126,6 +126,18 @@ impl Shell {
         !self.stack.is_empty()
     }
 
+    /// Which view is on top and how deep the stack is, so a change of it fades in (`GL-93`).
+    pub fn layer_key(&self) -> u32 {
+        let kind = match self.stack.last() {
+            None => 0,
+            Some(View::Settings(_)) => 1,
+            Some(View::Help(_)) => 2,
+            Some(View::Servers(_)) => 3,
+            Some(View::Card(_)) => 4,
+        };
+        kind | (self.stack.len() as u32) << 3
+    }
+
     pub fn take_fullscreen(&mut self) -> Option<Fullscreen> {
         self.fullscreen.take()
     }

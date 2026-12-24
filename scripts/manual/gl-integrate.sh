@@ -80,14 +80,14 @@ check "back reaches home" "home 3 0" "$(focus)"
 
 echo "== sign out, Switch server on the first screen, sign in again (GL-70)"
 gkeys -k F10; sleep 0.5
-gkeys -k Down -k Down -k Down -k Down -k Down -k Down; sleep 0.4
+gkeys -k Down -k Down -k Down -k Down -k Down -k Down -k Down; sleep 0.4
 check "Sign out is in settings" "settings Sign out" "$(focus)"
 gkeys -k Return; sleep 2
 shot "$OUT/gl-integrate-4-signed-out.png"
 check "the server saw the logout (ACCT-3)" yes "$(grep -q 'POST /Sessions/Logout' "$FAKE/log" && echo yes)"
 check "the token is dropped (ACCT-4)" no "$(grep -q 'token=' "$ACC" && echo yes || echo no)"
 check "its sign-in is the only screen (GL-70)" "sign in" "$(last page | cut -d' ' -f1-2)"
-gkeys -k Down -k Down -k Down -k Down; sleep 0.4
+gkeys -k Down -k Down -k Down -k Down -k Down; sleep 0.4
 gkeys -k Return; sleep 0.6
 check "Switch server opens the list over it (ACCT-22)" "servers Fake Jelly" "$(focus)"
 shot "$OUT/gl-integrate-5-switch.png"
@@ -129,7 +129,7 @@ export JELLYBEAN_RELEASES_URL=$U/api/latest APPIMAGE=$T/Jellybean.AppImage
 LOG=$T/app.log launch "$T/cfg" ${GL_ARGS:-}
 wait_ev home_content; sleep 3
 gkeys -k F10; sleep 0.5
-gkeys -k Down -k Down -k Down -k Down -k Down -k Down; sleep 0.4
+gkeys -k Down -k Down -k Down -k Down -k Down -k Down -k Down; sleep 0.4
 check "settings has the update row under Updates (GL-72)" "settings Update to 9.9.9" "$(focus)"
 shot "$OUT/gl-integrate-6-update-row.png"
 gkeys -k Return; sleep 1.5

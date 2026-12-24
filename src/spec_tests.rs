@@ -59,6 +59,7 @@ fn default_value(cfg: &Config, section: &str, key: &str) -> Option<String> {
         ("playback", "audio_language") => or_server(&cfg.audio_language),
         ("playback", "subtitle_language") => or_server(&cfg.subtitle_language),
         ("playback", "subtitles") => cfg.subtitles.as_str().to_owned(),
+        ("appearance", "animations") => if cfg.animations { "on" } else { "off" }.to_owned(),
         _ => return None,
     })
 }
@@ -69,7 +70,7 @@ fn or_server(v: &str) -> String {
         v.to_owned()
     }
 }
-const CONFIG_KEY_COUNT: usize = 8;
+const CONFIG_KEY_COUNT: usize = 9;
 
 fn config_rows() -> Vec<(String, String, String)> {
     table(CONFIGURATION_MD, "config")

@@ -48,6 +48,8 @@ src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KE
 src/bin/jellybean-gl/update.rs  the GL app's self-update: updater thread, home button, update screen   GL-24 UPD-12
 scripts/manual/gl-update.sh  the GL AppImage updates itself from a fake release server under bwrap   GL-24
 src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD, title and series pages, option lists, track and subtitle lists, next episode   GL-1 to GL-20, GL-40 to GL-45
+src/bin/jellybean-gl/anim.rs  Spring and Tween on one frame clock, follow() for scrollers, ring() slide, appear() fades, the animations switch   GL-90 to GL-95
+scripts/manual/gl-anim.sh  scroll offsets between start and end, the ring on the card mid-scroll, animations off   GL-90 to GL-94
 src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
 src/bin/jellybean-gl/screens/mod.rs search.rs signin.rs  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55
 scripts/manual/gl-overview.sh  long overviews stay in their boxes (hero, title page), `text::Text::shape_block`   GL-80

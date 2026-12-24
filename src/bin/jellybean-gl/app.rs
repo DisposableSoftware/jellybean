@@ -1,6 +1,7 @@
 //! The screens (`GL-8`, `GL-9`, `GL-10`, `GL-11`): state, focus, layout and the scene.
 //! Layout is in design px (720p, `LOOK-10`); the draw code multiplies by the UI scale.
 
+use crate::anim;
 use crate::gfx::{Gfx, Rect};
 use crate::hud::Hud;
 use crate::images::{Images, Req};
@@ -57,6 +58,12 @@ pub struct Row {
     pub kind: Kind,
     pub items: Vec<Item>,
 }
+
+// Keys of the scrollers of `anim::follow`.
+pub const K_HOME_Y: u32 = 1;
+pub const K_HOME_X: u32 = 16;
+pub const K_LIB_Y: u32 = 64;
+pub const K_LIST_Y: u32 = 200;
 
 // Design px of the home screen.
 pub const SIDE: f32 = 32.0;
@@ -187,6 +194,8 @@ pub struct App {
     pub home_content_marked: bool,
     pub hero_key: String,
     pub hero_since: Instant,
+    pub hero_prev: Option<Req>,
+    pub hero_cur: Option<Req>,
     pub want_play: Option<Item>,
     pub bar_rects: Vec<Rect>,
     pub status: String,
@@ -325,6 +334,8 @@ impl App {
             home_content_marked: false,
             hero_key: String::new(),
             hero_since: Instant::now(),
+            hero_prev: None,
+            hero_cur: None,
             want_play: None,
             bar_rects: Vec::new(),
             status: String::new(),
@@ -1046,13 +1057,17 @@ impl App {
     pub fn animating(&self) -> bool {
         self.focus_since.elapsed() < Duration::from_millis(140)
             || self.hero_since.elapsed() < Duration::from_millis(170)
+            || anim::active()
             || self.images.busy()
             || matches!(self.screen, Screen::Player)
             || self.page_animating()
     }
 
     pub fn focus_scale(&self) -> f32 {
-        let t = (self.focus_since.elapsed().as_secs_f32() / 0.12).min(1.0);
+        if !anim::enabled() {
+            return FOCUS_SCALE;
+        }
+        let t = (anim::scaled(self.focus_since.elapsed().as_secs_f32()) / 0.12).min(1.0);
         let e = 1.0 - (1.0 - t) * (1.0 - t);
         1.0 + (FOCUS_SCALE - 1.0) * e
     }
@@ -1062,6 +1077,7 @@ impl App {
     pub fn draw(&mut self, gfx: &mut Gfx, text: &mut Text) {
         let s = self.scale();
         let (w, h) = self.design();
+        anim::begin_frame();
         self.images.begin_frame();
         let video = matches!(self.screen, Screen::Player)
             && self.player.as_ref().is_some_and(|p| p.has_video());
@@ -1087,7 +1103,34 @@ impl App {
         if self.screen != Screen::Player {
             self.upd.draw_screen(gfx, text, s, w, h);
         }
+        if self.screen != Screen::Player {
+            let a = anim::appear(self.layer_key());
+            if a < 1.0 {
+                gfx.rrect(
+                    Rect::new(0.0, 0.0, w * s, h * s),
+                    0.0,
+                    alpha(BASE, 1.0 - a),
+                    None,
+                );
+            }
+        }
+        anim::end_frame();
         self.hud.draw(gfx, text, s, (self.width, self.height));
+    }
+
+    /// Names what fills the window, so a change of it fades in (`GL-93`).
+    fn layer_key(&self) -> u32 {
+        let mut depth = 0;
+        let mut p = self.lib.as_ref().map(|l| &l.parent);
+        while let Some(Some(l)) = p {
+            depth += 1;
+            p = Some(&l.parent);
+        }
+        (self.screen as u32)
+            | (u32::from(self.page_active()) << 4)
+            | (u32::from(self.shell.page_over) << 5)
+            | (depth << 6)
+            | (self.shell.layer_key() << 12)
     }
 
     pub fn poster_req(&self, item: &Item, base: f32, kind: Kind) -> Option<Req> {
@@ -1135,7 +1178,12 @@ impl App {
         let req = self.poster_req(item, pic.0, kind);
         let got = req.as_ref().and_then(|q| self.images.get(q));
         match got {
-            Some(got) => g.image(p, r, got.tex, got.size, 1.0),
+            Some(got) => {
+                if got.fade < 1.0 {
+                    g.rrect(p, r, MANTLE, None);
+                }
+                g.image(p, r, got.tex, got.size, got.fade);
+            }
             None => {
                 g.rrect(p, r, MANTLE, None);
                 if req.is_none() || req.as_ref().is_some_and(|q| self.images.failed(q)) {
@@ -1216,9 +1264,25 @@ impl App {
                 if self.hero_key != key {
                     self.hero_key = key;
                     self.hero_since = Instant::now();
+                    self.hero_prev = self.hero_cur.take();
                 }
-                let a = (self.hero_since.elapsed().as_secs_f32() / 0.15).min(1.0);
+                self.hero_cur = Some(req);
+                let a = if anim::enabled() {
+                    (anim::scaled(self.hero_since.elapsed().as_secs_f32()) / anim::FADE).min(1.0)
+                } else {
+                    1.0
+                };
+                if a < 1.0
+                    && let Some(prev) = self.hero_prev.clone()
+                    && let Some(old) = self.images.get(&prev)
+                {
+                    g.image(area, 0.0, old.tex, old.size, 1.0);
+                }
                 g.image(area, 0.0, got.tex, got.size, a);
+            } else if let Some(cur) = self.hero_cur.clone()
+                && let Some(old) = self.images.get(&cur)
+            {
+                g.image(area, 0.0, old.tex, old.size, 1.0);
             }
         }
         g.gradient(area, 0.0, false, alpha(BASE, 0.92), alpha(BASE, 0.1));
@@ -1303,10 +1367,12 @@ impl App {
         buttons: &[&str],
         focus: usize,
     ) {
+        let fade = anim::appear(anim::hash(title));
+        let f = |c: crate::gfx::Color| alpha(c, c[3] * fade);
         g.rrect(
             Rect::new(0.0, 0.0, w * s, h * s),
             0.0,
-            alpha(BASE, 0.85),
+            f(alpha(BASE, 0.85)),
             None,
         );
         let (cw, pad) = (700.0, 40.0);
@@ -1315,12 +1381,12 @@ impl App {
         let btn_h = 64.0;
         let ch = pad + HEADING * 1.25 + 16.0 + body.height / s + 32.0 + btn_h + pad;
         let card = Rect::new((w - cw) / 2.0 * s, (h - ch) / 2.0 * s, cw * s, ch * s);
-        g.rrect(card, 24.0 * s, MANTLE, None);
+        g.rrect(card, 24.0 * s, f(MANTLE), None);
         let x = card.x + pad * s;
         let mut y = card.y + pad * s;
-        t.draw(g, &head, x, y, TEXT);
+        t.draw(g, &head, x, y, f(TEXT));
         y += (HEADING * 1.25 + 16.0) * s;
-        t.draw(g, &body, x, y, SUBTEXT0);
+        t.draw(g, &body, x, y, f(SUBTEXT0));
         y += body.height + 32.0 * s;
         let mut bx = x;
         for (i, label) in buttons.iter().enumerate() {
@@ -1339,23 +1405,23 @@ impl App {
                     r.inflate(OUTLINE_GAP * s),
                     16.0 * s,
                     GLOW * s,
-                    alpha(MAUVE, 0.5),
+                    f(alpha(MAUVE, 0.5)),
                 );
             }
-            g.rrect(r, 16.0 * s, fill, None);
+            g.rrect(r, 16.0 * s, f(fill), None);
             t.draw(
                 g,
                 &sh,
                 r.cx() - sh.width / 2.0,
                 r.cy() - sh.height / 2.0,
-                if primary { BASE } else { TEXT },
+                f(if primary { BASE } else { TEXT }),
             );
             if i == focus {
                 g.rrect(
                     r.inflate((OUTLINE_GAP + OUTLINE) * s),
                     (16.0 + OUTLINE_GAP + OUTLINE) * s,
                     [0.0; 4],
-                    Some((OUTLINE * s, MAUVE)),
+                    Some((OUTLINE * s, f(MAUVE))),
                 );
             }
             bx += r.w + 16.0 * s;
@@ -1381,7 +1447,7 @@ impl App {
             .collect();
         let (frow, fcol) = (home.row, home.col);
         let rscroll = home.rscroll.clone();
-        let vscroll = self.home_scroll_y();
+        let vscroll = anim::follow(K_HOME_Y, self.home_scroll_y());
         let view = Rect::new(0.0, HERO_H * s, w * s, (h - HERO_H) * s);
         g.push_clip(view);
         let mut focused: Option<(Item, Kind, f32, f32)> = None;
@@ -1392,8 +1458,9 @@ impl App {
                 let hd = t.shape(title, ROW_TITLE * s, 800, None, 1);
                 t.draw(g, &hd, (SIDE + ROOM) * s, (y + 4.0) * s, TEXT);
                 let (cw, ch) = card_size(kind);
+                let rs = anim::follow(K_HOME_X + ri as u32, rscroll[ri]);
                 for (ci, it) in items.iter().enumerate() {
-                    let x = SIDE + ci as f32 * (cw + CARD_GAP) - rscroll[ri];
+                    let x = SIDE + ci as f32 * (cw + CARD_GAP) - rs;
                     if x > w || x + cw < 0.0 {
                         continue;
                     }
@@ -1413,14 +1480,15 @@ impl App {
             let c = ((x + cw / 2.0) * s, (y + (ch + TEXT_H) / 2.0) * s);
             g.push_scale_about(k, c.0, c.1);
             let p = Rect::new(x * s, y * s, cw * s, ch * s);
+            let pr = anim::ring(0x1_0000 + (frow * 1000 + fcol) as u64, p);
             g.glow(
-                p.inflate(OUTLINE_GAP * s),
+                pr.inflate(OUTLINE_GAP * s),
                 RADIUS * s,
                 GLOW * s,
                 alpha(MAUVE, 0.5),
             );
             self.card(g, t, s, &it, kind, x, y, (cw, ch));
-            Self::ring(g, s, p, RADIUS);
+            Self::ring(g, s, pr, RADIUS);
             g.pop_xf();
         }
         g.pop_clip();
@@ -1434,6 +1502,14 @@ impl App {
             let l = self.lib.as_ref().unwrap();
             (l.view.name.clone(), l.q, l.bar, l.card, l.top)
         };
+        let mut depth = 0;
+        let mut up = self.lib.as_ref().and_then(|l| l.parent.as_deref());
+        while let Some(l) = up {
+            depth += 1;
+            up = l.parent.as_deref();
+        }
+        let ytop = anim::follow(K_LIB_Y + depth, top as f32 * CELL_H);
+        let r0 = (ytop / CELL_H).floor().max(0.0) as usize;
         let head = t.shape(&name, HEADING * s, 800, Some((w * 0.4) * s), 1);
         t.draw(
             g,
@@ -1464,8 +1540,8 @@ impl App {
         let state = self.data.borrow();
         let total = state.lib_total.unwrap_or(0) as usize;
         let items: Vec<Option<Item>> = {
-            let first = top * cols;
-            let last = ((top + vis + 1) * cols).min(total);
+            let first = r0 * cols;
+            let last = ((r0 + vis + 2) * cols).min(total);
             (first..last)
                 .map(|i| state.lib_items.get(i).cloned().flatten())
                 .collect()
@@ -1475,13 +1551,13 @@ impl App {
         let view = Rect::new(0.0, (HEAD_H - 8.0) * s, w * s, (h - HEAD_H + 8.0) * s);
         g.push_clip(view);
         let mut focused: Option<(Item, f32, f32)> = None;
-        let first = top * cols;
+        let first = r0 * cols;
         let n_cells = if loading { cols * vis } else { items.len() };
         for k in 0..n_cells {
             let i = first + k;
-            let (row, col) = (i / cols - top, i % cols);
+            let (row, col) = (i / cols, i % cols);
             let cx = x0 + col as f32 * CELL_W + GRID_MARGIN.0;
-            let cy = HEAD_H + row as f32 * CELL_H + GRID_MARGIN.1;
+            let cy = HEAD_H + row as f32 * CELL_H - ytop + GRID_MARGIN.1;
             match items.get(k).cloned().flatten() {
                 Some(it) => {
                     if bar.is_none() && i == card {
@@ -1502,6 +1578,13 @@ impl App {
             let c = ((x + cw / 2.0) * s, (y + (ch + TEXT_H) / 2.0) * s);
             g.push_scale_about(k, c.0, c.1);
             let p = Rect::new(x * s, y * s, cw * s, ch * s);
+            if anim::logging() && perf::enabled() {
+                let o = (OUTLINE_GAP + OUTLINE) * s;
+                let (x0, y0) = g.to_screen(p.x - o, p.y - o);
+                let (x1, y1) = g.to_screen(p.right() + o, p.bottom() + o);
+                perf::mark("card_box", &format!("{x0:.1} {y0:.1} {x1:.1} {y1:.1}"));
+            }
+            let p = anim::ring(0x2_0000 + card as u64, p);
             g.glow(
                 p.inflate(OUTLINE_GAP * s),
                 RADIUS * s,
@@ -1540,6 +1623,7 @@ impl App {
             }
         }
         if let Some(p) = ringed {
+            let p = anim::ring(0x3_0000 + bar.unwrap_or(0) as u64, p);
             g.rrect(
                 p.inflate((OUTLINE_GAP + OUTLINE) * s),
                 (16.0 + OUTLINE_GAP + OUTLINE) * s,

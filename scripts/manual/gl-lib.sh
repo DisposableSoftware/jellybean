@@ -31,3 +31,12 @@ gkeys() { # gkeys WTYPE-ARGS...: like keys, with less waiting
   if [ "$(active .class)" != "$APP" ]; then echo "$APP lost focus; stopping" >&2; cleanup; exit 3; fi
   wtype -d 40 -k Shift_L "$@"; sleep 0.3
 }
+# wait_anim: until the last scroll started has ended (an `anim_idle` after it), so an offset read
+# after a key is the settled one (GL-90). JELLYBEAN_GL_ANIM=0 makes this return at once.
+wait_anim() {
+  for _ in $(seq 100); do
+    [ "$(awk '$2=="anim_idle"||($2=="scroll_anim"&&$3=="start"){l=$2} END{print l}' "$LOGF")" != scroll_anim ] && return 0
+    sleep 0.1
+  done
+  echo "timed out waiting for the animation to end" >&2; return 1
+}
