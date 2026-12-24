@@ -40,7 +40,7 @@ check "the same accounts.ini was used (home loaded from the saved server)" yes "
 check "the GL renderer was named in the log" yes "$(grep -q ' gl ' "$LOGF" && echo yes)"
 gkeys -k F3; sleep 0.6; shot "$OUT/gl-appimage-hud.png"
 gkeys -k F3
-gkeys -k Return; wait_ev play_requested
+gkeys -k Return; sleep 1; gkeys -k Return; wait_ev play_requested   # the title page, then Play
 for _ in $(seq 60); do grep -q "GET /Videos/t0/stream" "$FAKE/log" && break; sleep 0.2; done
 sleep 2   # under llvmpipe with vsync the picture goes black after about 4 s (known, see docs/release-0.8.0.md)
 shot "$OUT/gl-appimage-play.png"
@@ -50,7 +50,7 @@ check "the server was told playback began (GL-17)" yes "$(grep -q 'POST /Session
 sleep 1
 gkeys -k Escape; sleep 1
 check "the server was told playback stopped (GL-17)" yes "$(grep -q 'POST /Sessions/Playing/Stopped' "$FAKE/log" && echo yes)"
-gkeys -k Escape; sleep 0.5; gkeys -k Right; gkeys -k Return; sleep 2
+gkeys -k Escape; sleep 1; gkeys -k Escape; sleep 0.5; gkeys -k Right; gkeys -k Return; sleep 2   # the title page, home, the quit card
 check "the quit card quits (GL-15)" 0 "$(win_count)"
 check "the numbers were written on exit (GL-19)" yes "$(grep -q 'frames=' "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null && echo yes)"
 tail -1 "$XDG_STATE_HOME/jellybean/gl-perf.log" 2>/dev/null
