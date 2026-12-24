@@ -199,6 +199,22 @@ impl Update {
         self.shared.lock().unwrap().version.clone()
     }
 
+    /// The row of settings under `Updates` (`UPD-3`): the same label as the home button and
+    /// whether `accept` opens the update screen, or the state line, or nothing.
+    pub fn settings_row(&self) -> Option<(String, bool)> {
+        if let Some(l) = self.label() {
+            return Some((l, true));
+        }
+        match self.state() {
+            State::UpToDate => Some((
+                format!("Jellybean {} is up to date", env!("CARGO_PKG_VERSION")),
+                false,
+            )),
+            State::Checking => Some(("Checking\u{2026}".to_owned(), false)),
+            _ => None,
+        }
+    }
+
     pub fn label(&self) -> Option<String> {
         button_label(&self.state(), self.version().as_deref())
     }
@@ -228,6 +244,13 @@ impl Update {
             return true;
         }
         false
+    }
+
+    /// Opens the update screen from settings (`UPD-3`).
+    pub fn open_screen(&mut self) {
+        if self.label().is_some() {
+            self.show();
+        }
     }
 
     fn show(&mut self) {

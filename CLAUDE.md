@@ -45,6 +45,7 @@ Keep this table current: one line per module, with the spec IDs it implements.
 ```
 src/lib.rs         the non-UI code both binaries share (accounts, address, bindings, discovery, config, homecache, imagecache, jellyfin, mpv, perf)
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
+<<<<<<< HEAD
 src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KEY-1
 src/bin/jellybean-gl/update.rs  the GL app's self-update: updater thread, home button, update screen   GL-24 UPD-12
 scripts/manual/gl-update.sh  the GL AppImage updates itself from a fake release server under bwrap   GL-24
@@ -52,6 +53,12 @@ src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, 
 src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
 src/bin/jellybean-gl/screens/  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55
 scripts/manual/gl-text.sh gl-signin.sh  typing with wtype, search, add server, Quick Connect, password, ended session   GL-50 to GL-55
+=======
+src/bindings.rs   the key table (BINDINGS), the help groups and key labels, shared; keys.rs re-exports it     KEY-1 WIN-5
+src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD   GL-1 to GL-20
+src/bin/jellybean-gl/screens/  settings, keyboard shortcuts, server list, cards and the error panel buttons of the GL app (screens/ui.rs has the shared rows)   GL-60 to GL-63
+scripts/manual/gl-settings.sh  menu, settings written to config.ini, help, options, server list, error panel, read-only config   GL-60 to GL-63
+>>>>>>> renum-settings
 docs/release-0.8.0.md  the release notes of 0.8.0 (the GL build ships): what works, what is missing, how to go back, what to report   GL-20 to GL-23
 scripts/manual/gl-*.sh  jellybean-gl checks (gl-lib.sh helpers; smoke, browse, series, errors, input, focus-ring, player, perf; appimage-gl.sh runs the image with /nix hidden)   GL
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31

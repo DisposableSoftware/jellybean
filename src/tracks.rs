@@ -261,16 +261,6 @@ fn first_in_language(streams: &[Stream], kind: StreamKind, language: &str) -> Op
 
 /// What plays at first, with the user's preferences in front of the server's default
 /// (`PLAY-12`).
-/// The preferences in `config.ini` as the app started (the GL app has no live settings).
-pub fn prefs_from_config() -> Prefs {
-    let c = crate::config::get();
-    Prefs {
-        audio_language: c.audio_language.clone(),
-        subtitle_language: c.subtitle_language.clone(),
-        subtitles: c.subtitles,
-    }
-}
-
 pub fn first_choice_with(info: &PlayInfo, prefs: &Prefs) -> (Option<i64>, Option<i64>) {
     let (server_audio, server_subtitle) = server_choice(info);
     let audio =

@@ -5,12 +5,11 @@ use crate::app::Srv;
 use jellybean::jellyfin::{
     Error, PlayInfo, PlayMethod, PlaybackRequest, StreamKind, is_bitmap_subtitle,
 };
-use jellybean::{config, tracks};
+use jellybean::tracks;
 
 /// `[playback] max_bitrate` in bits per second; none for no limit (`STRM-6`).
 pub fn max_bitrate() -> Option<i64> {
-    let m = config::get().max_bitrate_mbps;
-    (m > 0).then(|| i64::from(m) * 1_000_000)
+    crate::screens::settings::max_bitrate_bps()
 }
 
 /// Whether a transcode must be asked again so the server burns the chosen subtitle into the
@@ -47,7 +46,7 @@ pub async fn ask(
         let (audio, subtitle) = if keep {
             (req.audio, req.subtitle.flatten())
         } else {
-            tracks::first_choice_with(info, &tracks::prefs_from_config())
+            tracks::first_choice_with(info, &crate::screens::settings::track_prefs())
         };
         if needs_burn_in(info, subtitle) {
             req.transcode = true;

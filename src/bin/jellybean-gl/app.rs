@@ -198,6 +198,7 @@ pub struct App {
     pub shared: Option<Rc<crate::screens::Shared>>,
     pub pending_reports: Rc<std::cell::Cell<u32>>,
     pub upd: crate::update::Update,
+    pub shell: crate::screens::Shell,
 }
 
 /// The quit card after `a` (`GL-15`): its new state, and whether the app quits.
@@ -333,6 +334,7 @@ impl App {
             shared: None,
             pending_reports: Rc::default(),
             upd: crate::update::Update::new(),
+            shell: crate::screens::Shell::default(),
         }
     }
 
@@ -464,6 +466,7 @@ impl App {
         }
         self.quit |= self.upd.restart;
         self.update_title();
+        self.shell_poll();
         if self.home.is_none() {
             let d = self.data.borrow();
             if let (Some(v), Some(r), Some(n), Some(l)) =
@@ -525,6 +528,7 @@ impl App {
             glib::MainContext::default().spawn_local(async move {
                 let req = PlaybackRequest {
                     start_ticks: item.position_ticks,
+                    max_bitrate: crate::screens::settings::max_bitrate_bps(),
                     ..PlaybackRequest::default()
                 };
                 let r = crate::playinfo::ask(&srv, &item.id, req, false).await;
@@ -686,11 +690,19 @@ impl App {
 
     pub fn act(&mut self, a: Action) {
         self.dirty = true;
+        if self.upd.open && self.quit_card.is_none() && self.upd.act(a, false) {
+            return;
+        }
+        if !self.page_on_top() && self.shell_act(a) {
+            perf::mark("focus", &self.focus_desc());
+            return;
+        }
         if self.page_act(a) {
             perf::mark("focus", &self.focus_desc());
             return;
         }
         if self.screen == Screen::Home
+            && !self.page_active()
             && self.quit_card.is_none()
             && self.data.borrow().home_error.is_none()
             && self
@@ -737,7 +749,7 @@ impl App {
         false
     }
 
-    fn retry_home(&mut self) {
+    pub fn retry_home(&mut self) {
         {
             let mut d = self.data.borrow_mut();
             d.home_error = None;
@@ -752,6 +764,11 @@ impl App {
 
     /// Where the focus is, for the perf log and the scripts that read it.
     fn focus_desc(&self) -> String {
+        if !self.page_on_top()
+            && let Some(d) = self.shell.describe()
+        {
+            return d;
+        }
         if self.page_active() && self.quit_card.is_none() {
             return self.page_desc();
         }
@@ -1053,7 +1070,9 @@ impl App {
             self.height,
             if video { None } else { Some(BASE) },
         );
+        let shell_drawn = !self.page_on_top() && self.draw_shell(gfx, text, s, w, h);
         match self.screen {
+            _ if shell_drawn => {}
             Screen::Home if self.page_active() => self.page_draw(gfx, text, s, w, h),
             Screen::Home => self.draw_home(gfx, text, s, w, h),
             Screen::Library => self.draw_library(gfx, text, s, w, h),
@@ -1064,6 +1083,9 @@ impl App {
                     self.hud.hwdec.clone_from(&p.hwdec);
                 }
             }
+        }
+        if self.screen != Screen::Player {
+            self.upd.draw_screen(gfx, text, s, w, h);
         }
         self.hud.draw(gfx, text, s, (self.width, self.height));
     }
@@ -1240,14 +1262,13 @@ impl App {
         let error = self.data.borrow().home_error.clone();
         if let Some(e) = error {
             let detail = format!("{e}\n\nBack quits.");
-            let buttons: &[&str] = &["Try again"];
+            let buttons = crate::screens::error_buttons();
             let title = "Can't load home";
-            Self::panel(g, t, s, w, h, title, &detail, buttons, 0);
+            Self::panel(g, t, s, w, h, title, &detail, buttons, self.shell.err_focus);
             return;
         }
         self.draw_rows(g, t, s, w, h);
         self.upd.draw_button(g, t, s, w);
-        self.upd.draw_screen(g, t, s, w, h);
         if let Some(i) = self.quit_card {
             Self::panel(
                 g,

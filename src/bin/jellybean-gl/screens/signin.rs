@@ -67,6 +67,8 @@ struct Probe {
 
 pub struct AddServer {
     shared: Rc<Shared>,
+    /// Opened from the server list: `back` returns to it (`ACCT-1`).
+    from_list: bool,
     found: Vec<Found>,
     looked: bool,
     focus: usize,
@@ -89,12 +91,23 @@ impl AddServer {
         });
         Self {
             shared,
+            from_list: false,
             found: Vec::new(),
             looked: false,
             focus: 0,
             net,
             tasks: vec![task],
         }
+    }
+
+    pub fn over_list(mut self) -> Self {
+        self.from_list = true;
+        self
+    }
+
+    /// `Switch server` on a first screen when a server is saved (`ACCT-22`).
+    fn has_switch(&self) -> bool {
+        !self.from_list && !self.shared.accounts.borrow().servers.is_empty()
     }
 
     fn rows(&self, w: f32) -> Vec<Rect> {
@@ -104,8 +117,9 @@ impl AddServer {
             .min(self.found.len().saturating_sub(3));
         let mut y = 150.0;
         let mut out = Vec::new();
-        for i in 0..=self.found.len() {
-            if i < first || i > first + 3 && i != self.found.len() {
+        let extra = usize::from(self.has_switch());
+        for i in 0..=self.found.len() + extra {
+            if i < first || i > first + 3 && i < self.found.len() {
                 out.push(Rect::new(0.0, -1000.0, 0.0, 0.0));
                 continue;
             }
@@ -125,17 +139,20 @@ impl Drop for AddServer {
 
 impl Page for AddServer {
     fn act(&mut self, _app: &mut App, a: Action) -> Out {
-        let n = self.found.len() + 1;
+        let n = self.found.len() + 1 + usize::from(self.has_switch());
         if let Some(f) = step(self.focus, n, a) {
             self.focus = f;
             return Out::Stay;
         }
         match a {
-            Action::Back => return Out::AskQuit,
-            Action::Quit => return Out::AskQuit,
+            Action::Back | Action::Quit if self.from_list => return Out::Close,
+            Action::Back | Action::Quit => return Out::AskQuit,
             Action::Accept if self.focus == self.found.len() => {
-                return Out::Goto(Box::new(EnterAddress::new(self.shared.clone())));
+                return Out::Goto(Box::new(
+                    EnterAddress::new(self.shared.clone()).list(self.from_list),
+                ));
             }
+            Action::Accept if self.focus > self.found.len() => return Out::Switch,
             Action::Accept => {
                 let f = self.found[self.focus].clone();
                 let server = {
@@ -145,12 +162,9 @@ impl Page for AddServer {
                 };
                 self.shared.save();
                 perf::mark("server_added", &f.address);
-                return Out::Goto(Box::new(SignIn::new(
-                    self.shared.clone(),
-                    server,
-                    "",
-                    false,
-                )));
+                return Out::Goto(Box::new(
+                    SignIn::new(self.shared.clone(), server, "", false).list(self.from_list),
+                ));
             }
             _ => {}
         }
@@ -169,16 +183,17 @@ impl Page for AddServer {
             .iter()
             .map(|s| s.id.clone())
             .collect();
-        let on_enter = self.focus == self.found.len();
+        let tail = self.focus.checked_sub(self.found.len());
         self.found = found
             .into_iter()
             .filter(|f| !saved.contains(&f.id))
             .collect();
         self.looked = true;
         perf::mark("discovery", &self.found.len().to_string());
-        if on_enter || self.focus > self.found.len() {
-            self.focus = self.found.len();
-        }
+        self.focus = match tail {
+            Some(t) => self.found.len() + t,
+            None => self.focus.min(self.found.len()),
+        };
         app.dirty = true;
         Out::Stay
     }
@@ -214,8 +229,10 @@ impl Page for AddServer {
                 t.draw(g, &n, p.x + 16.0 * s, p.y + 8.0 * s, TEXT);
                 let a = t.shape(&f.address, 16.0 * s, 400, Some((COL_W - 32.0) * s), 1);
                 t.draw(g, &a, p.x + 16.0 * s, p.y + 36.0 * s, SUBTEXT0);
-            } else {
+            } else if i == self.found.len() {
                 button(g, t, s, p, "Enter address", self.found.is_empty(), on);
+            } else {
+                button(g, t, s, p, "Switch server", false, on);
             }
         }
         if let Some(p) = ring {
@@ -233,6 +250,7 @@ struct Reach {
 
 pub struct EnterAddress {
     shared: Rc<Shared>,
+    from_list: bool,
     field: TextField,
     focus: usize,
     message: String,
@@ -243,9 +261,15 @@ pub struct EnterAddress {
 }
 
 impl EnterAddress {
+    pub fn list(mut self, from_list: bool) -> Self {
+        self.from_list = from_list;
+        self
+    }
+
     pub fn new(shared: Rc<Shared>) -> Self {
         Self {
             shared,
+            from_list: false,
             field: TextField::new("192.168.1.10 or https://jellyfin.example.com"),
             focus: 0,
             message: String::new(),
@@ -291,7 +315,11 @@ impl Page for EnterAddress {
         }
         match (a, self.focus) {
             (Action::Back | Action::Quit, _) => {
-                return Out::Goto(Box::new(AddServer::new(self.shared.clone())));
+                let mut p = AddServer::new(self.shared.clone());
+                if self.from_list {
+                    p = p.over_list();
+                }
+                return Out::Goto(Box::new(p));
             }
             (Action::Move(Dir::Left), 0) => {
                 self.field.key(EditKey::Left(false));
@@ -320,12 +348,9 @@ impl Page for EnterAddress {
                 };
                 self.shared.save();
                 perf::mark("server_added", &self.address);
-                Out::Goto(Box::new(SignIn::new(
-                    self.shared.clone(),
-                    server,
-                    "",
-                    false,
-                )))
+                Out::Goto(Box::new(
+                    SignIn::new(self.shared.clone(), server, "", false).list(self.from_list),
+                ))
             }
             Err(e) => {
                 self.message = e.describe(&self.address);
@@ -399,12 +424,16 @@ enum It {
     SignIn,
     UseQc,
     UsePw,
+    Switch,
 }
 
 pub struct SignIn {
     shared: Rc<Shared>,
     server: Server,
     first: bool,
+    /// Opened from the list or through `Add server` from it, and straight from it.
+    from_list: bool,
+    direct: bool,
     mode: Mode,
     qc_on: bool,
     message: String,
@@ -431,6 +460,8 @@ impl SignIn {
             shared,
             server,
             first,
+            from_list: false,
+            direct: false,
             mode: Mode::Checking,
             qc_on: false,
             message: message.to_owned(),
@@ -448,6 +479,18 @@ impl SignIn {
         me
     }
 
+    /// Opened by `accept` on a server of the list: `back` returns to the list (`ACCT-2`).
+    pub fn over_list(mut self) -> Self {
+        self.from_list = true;
+        self.direct = true;
+        self
+    }
+
+    pub fn list(mut self, from_list: bool) -> Self {
+        self.from_list = from_list;
+        self
+    }
+
     pub fn with_user(mut self, name: &str) -> Self {
         if !name.is_empty() {
             self.user.set_text(name);
@@ -456,14 +499,18 @@ impl SignIn {
     }
 
     fn items(&self) -> Vec<It> {
-        match self.mode {
+        let mut v = match self.mode {
             Mode::Checking => Vec::new(),
             Mode::Quick => vec![It::UsePw],
             Mode::Password if self.qc_on => {
                 vec![It::User, It::Pass, It::Show, It::SignIn, It::UseQc]
             }
             Mode::Password => vec![It::User, It::Pass, It::Show, It::SignIn],
+        };
+        if self.first {
+            v.push(It::Switch);
         }
+        v
     }
 
     fn current(&self) -> Option<It> {
@@ -534,6 +581,15 @@ impl SignIn {
             It::SignIn => Rect::new(x, 364.0, 240.0, BTN_H),
             It::UseQc => Rect::new(x, 436.0, 320.0, 48.0),
             It::UsePw => Rect::new(x, 330.0, 240.0, BTN_H),
+            It::Switch => {
+                let y = match self.mode {
+                    Mode::Checking => 140.0,
+                    Mode::Quick => 410.0,
+                    Mode::Password if self.qc_on => 504.0,
+                    Mode::Password => 436.0,
+                };
+                Rect::new(x, y, 240.0, 48.0)
+            }
         }
     }
 }
@@ -557,10 +613,14 @@ impl Page for SignIn {
             (Action::Back | Action::Quit, _) => {
                 return if self.first {
                     Out::AskQuit
+                } else if self.direct {
+                    Out::Close
                 } else {
-                    Out::Goto(Box::new(AddServer::new(self.shared.clone())))
+                    let p = AddServer::new(self.shared.clone());
+                    Out::Goto(Box::new(if self.from_list { p.over_list() } else { p }))
                 };
             }
+            (Action::Accept, Some(It::Switch)) => return Out::Switch,
             (Action::Move(d @ (Dir::Left | Dir::Right)), Some(It::User | It::Pass)) => {
                 let k = if d == Dir::Left {
                     EditKey::Left(false)
@@ -730,6 +790,7 @@ impl Page for SignIn {
                 It::SignIn => button(g, t, s, p, "Sign in", true, on),
                 It::UseQc => button(g, t, s, p, "Use Quick Connect", false, on),
                 It::UsePw => button(g, t, s, p, "Use password", false, on),
+                It::Switch => button(g, t, s, p, "Switch server", false, on),
             }
             if on
                 && matches!(it, It::User | It::Pass)

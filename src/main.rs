@@ -14,8 +14,6 @@ pub(crate) use jellybean::self_update;
 mod settings;
 #[cfg(test)]
 mod spec_tests;
-#[cfg(test)]
-mod test_support;
 mod theme;
 
 #[cfg(test)]

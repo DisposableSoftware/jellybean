@@ -2,8 +2,15 @@
 //! its state and draws with the app's renderer; the app routes input to it while it is up
 //! (`GL-50` to `GL-55`).
 
+pub mod help;
 pub mod search;
+pub mod servers;
+pub mod settings;
+pub mod shell;
 pub mod signin;
+mod ui;
+
+pub use shell::{Effect, Shell, error_buttons};
 
 use crate::app::{self, App, Screen, Srv};
 use crate::gfx::Gfx;
@@ -29,6 +36,8 @@ pub enum Out {
     AskQuit,
     /// A session was saved: open home for this server.
     SignedIn(Srv),
+    /// Open the server list over this first screen (`ACCT-22`).
+    Switch,
 }
 
 pub trait Page {
@@ -153,12 +162,21 @@ impl App {
         self.page.is_some() && self.screen == Screen::Home
     }
 
-    fn apply(&mut self, out: Out) {
+    /// The page is what the user sees and types into: no list of the shell over it.
+    pub fn page_on_top(&self) -> bool {
+        self.page_active() && (!self.shell.active() || self.shell.page_over)
+    }
+
+    fn apply_out(&mut self, out: Out) {
         self.dirty = true;
         self.focus_since = Instant::now();
         match out {
             Out::Stay => {}
-            Out::Close => self.page = None,
+            Out::Close => {
+                self.page = None;
+                self.shell.page_over = false;
+            }
+            Out::Switch => self.apply(Effect::OpenServers),
             Out::Goto(p) => {
                 perf::mark("page", &p.desc());
                 self.page = Some(p);
@@ -190,7 +208,7 @@ impl App {
             return true;
         }
         if let Some(out) = self.with_page(|p, app| p.act(app, a)) {
-            self.apply(out);
+            self.apply_out(out);
         }
         true
     }
@@ -202,7 +220,7 @@ impl App {
         if let Some(out) = self.with_page(|p, app| p.update(app))
             && !matches!(out, Out::Stay)
         {
-            self.apply(out);
+            self.apply_out(out);
         }
     }
 
@@ -233,7 +251,7 @@ impl App {
 
     /// Whether typed text goes to a field now (`GL-51`).
     pub fn wants_text(&mut self) -> bool {
-        self.page_active()
+        self.page_on_top()
             && self.quit_card.is_none()
             && self.page.as_mut().is_some_and(|p| p.field().is_some())
     }

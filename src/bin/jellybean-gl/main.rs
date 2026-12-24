@@ -91,7 +91,7 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     if fullscreen {
         builder.fullscreen();
     }
-    let window = builder.build().map_err(|e| e.to_string())?;
+    let mut window = builder.build().map_err(|e| e.to_string())?;
     let gl_ctx = window.gl_create_context().map_err(|e| e.to_string())?;
     window.gl_make_current(&gl_ctx).map_err(|e| e.to_string())?;
     let vsync = std::env::var("JELLYBEAN_GL_VSYNC").map_or(true, |v| v != "0");
@@ -273,6 +273,9 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         bench.step(&mut app);
         while ctx.iteration(false) {}
         app.update();
+        if let Some(f) = app.shell.take_fullscreen() {
+            let _ = window.set_fullscreen(config::should_fullscreen(f, &|k| std::env::var(k).ok()));
+        }
         app.tick_player();
         if let Some((answer, item)) = app.take_play() {
             let made = answer.and_then(|info| {

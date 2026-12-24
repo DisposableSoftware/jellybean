@@ -155,7 +155,8 @@ impl Player {
             args.extend(["replace", "-1", &start_opt]);
         }
         mpv.command(&args)?;
-        let (audio, subtitle) = tracks::first_choice_with(info, &tracks::prefs_from_config());
+        let (audio, subtitle) =
+            tracks::first_choice_with(info, &crate::screens::settings::track_prefs());
         let mut p = Self::blank(Item::default());
         p.mpv = Some(mpv);
         p.rendering = true;
@@ -281,7 +282,7 @@ impl Player {
     }
 
     fn open_finder(&mut self) {
-        let wanted = tracks::prefs_from_config().subtitle_language;
+        let wanted = crate::screens::settings::track_prefs().subtitle_language;
         let language = tracks::search_language(&wanted);
         self.gen_.set(self.gen_.get() + 1);
         if let Some(p) = &mut self.picker {
