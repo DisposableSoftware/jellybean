@@ -266,7 +266,9 @@ impl Page for Search {
             g.push_scale_about(k, (x + cw / 2.0) * s, (y + (ch + 58.0) / 2.0) * s);
             let p = Rect::new(x * s, y * s, cw * s, ch * s);
             focus_glow(g, s, p, RADIUS);
+            app.images.urgent = true;
             app.card(g, t, s, &it, Kind::Poster, x, y, GRID_POSTER);
+            app.images.urgent = false;
             focus_ring(g, s, p, RADIUS);
             g.pop_xf();
         }

@@ -274,7 +274,10 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
             text_input.set_rect(&window, r, 0);
         }
         bench.step(&mut app);
-        while ctx.iteration(false) {}
+        let mut woke = false;
+        while ctx.iteration(false) {
+            woke = true;
+        }
         app.update();
         if let Some(f) = app.shell.take_fullscreen() {
             let _ = window.set_fullscreen(config::should_fullscreen(f, &|k| std::env::var(k).ok()));
@@ -305,7 +308,7 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         if text.full {
             changed = true;
         }
-        if !(app.dirty || changed || app.animating() || bench.active()) {
+        if !frame_due(woke, app.dirty, changed, app.animating(), bench.active()) {
             continue;
         }
         let t0 = Instant::now();
@@ -608,10 +611,24 @@ fn button_index(name: &str) -> Option<i32> {
     })
 }
 
+/// Whether the loop draws now. `woke` is a glib source that ran this turn (an answer from the
+/// server, a picture fetched or decoded): what it brought has to reach the screen without an
+/// input event (`GL-104`).
+fn frame_due(woke: bool, dirty: bool, changed: bool, animating: bool, bench: bool) -> bool {
+    woke || dirty || changed || animating || bench
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use config::Fullscreen;
+
+    #[test]
+    fn an_answer_from_the_server_draws_a_frame_and_idle_does_not() {
+        assert!(frame_due(true, false, false, false, false));
+        assert!(frame_due(false, false, true, false, false));
+        assert!(!frame_due(false, false, false, false, false));
+    }
 
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
         move |k| {

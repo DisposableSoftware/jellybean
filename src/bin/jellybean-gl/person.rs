@@ -359,7 +359,9 @@ impl App {
                 GLOW * s,
                 alpha(MAUVE, 0.5),
             );
+            self.images.urgent = true;
             self.card(g, t, s, &it, Kind::Poster, x, y, GRID_POSTER);
+            self.images.urgent = false;
             Self::ring(g, s, r, RADIUS);
             g.pop_xf();
         }

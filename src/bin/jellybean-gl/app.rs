@@ -1497,7 +1497,9 @@ impl App {
                 GLOW * s,
                 alpha(MAUVE, 0.5),
             );
+            self.images.urgent = true;
             self.card(g, t, s, &it, kind, x, y, (cw, ch));
+            self.images.urgent = false;
             Self::ring(g, s, pr, RADIUS);
             g.pop_xf();
         }
@@ -1601,7 +1603,9 @@ impl App {
                 GLOW * s,
                 alpha(MAUVE, 0.5),
             );
+            self.images.urgent = true;
             self.card(g, t, s, &it, Kind::Poster, x, y, GRID_POSTER);
+            self.images.urgent = false;
             g.rrect(
                 p.inflate((OUTLINE_GAP + OUTLINE) * s),
                 (RADIUS + OUTLINE_GAP + OUTLINE) * s,

@@ -52,6 +52,7 @@ src/bin/jellybean-gl/anim.rs  Spring and Tween on one frame clock, follow() for 
 scripts/manual/gl-anim.sh  scroll offsets between start and end, the ring on the card mid-scroll, animations off   GL-90 to GL-94
 src/bin/jellybean-gl/person.rs  the person page (photo, name, birth line, biography, grid of titles, paged) and the stack of pages that `back` walks (Frame, App::trail)   GL-102 GL-103
 scripts/manual/gl-cast.sh  Cast & Crew row, person page, five pages deep and back, no titles, no people, a series and an episode, a cast of 40, a long biography   GL-100 to GL-105
+scripts/manual/gl-images.sh  a library opened with one key and a slow server, no key after: every poster in view is drawn, the loop idles again   GL-104 GL-105
 src/bin/jellybean-gl/widgets/  the text field (caret, selection, clipboard, mask, IME composition), buttons, the focus ring   GL-50 GL-51
 src/bin/jellybean-gl/screens/mod.rs search.rs signin.rs  pages over home: search, add server, enter address, sign-in, start-up routing and the ended session   GL-52 to GL-55
 scripts/manual/gl-overview.sh  long overviews stay in their boxes (hero, title page), `text::Text::shape_block`   GL-80

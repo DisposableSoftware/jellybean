@@ -43,6 +43,7 @@ struct Tex {
     size: (i32, i32),
     used: u64,
     born: f32,
+    shown: bool,
 }
 
 pub struct Images {
@@ -54,6 +55,8 @@ pub struct Images {
     inflight: HashSet<String>,
     queue: Vec<Req>,
     wanted: HashSet<String>,
+    /// Set while the focused card is drawn: its picture goes first in the queue (`GL-105`).
+    pub urgent: bool,
     ready: Rc<RefCell<Vec<Decoded>>>,
     frame: u64,
     pub uploaded: u64,
@@ -93,6 +96,7 @@ impl Images {
             inflight: HashSet::new(),
             queue: Vec::new(),
             wanted: HashSet::new(),
+            urgent: false,
             ready: Rc::default(),
             frame: 0,
             uploaded: 0,
@@ -114,6 +118,10 @@ impl Images {
         let key = req.key();
         if let Some(t) = self.tex.get_mut(&key) {
             t.used = self.frame;
+            if !t.shown {
+                t.shown = true;
+                perf::mark("image_shown", &key);
+            }
             return Some(Got {
                 tex: t.tex,
                 size: t.size,
@@ -121,23 +129,19 @@ impl Images {
             });
         }
         self.wanted.insert(key.clone());
-        if !self.failed.contains(&key)
-            && !self.inflight.contains(&key)
-            && !self.queue.iter().any(|q| q.key() == key)
-        {
-            self.queue.push(req.clone());
+        if !self.failed.contains(&key) && !self.inflight.contains(&key) {
+            enqueue(&mut self.queue, req, self.urgent);
         }
         None
     }
 
-    /// Uploads decoded pictures and starts the newest wanted requests. Returns true when a
+    /// Uploads decoded pictures and starts the wanted requests in queue order. Returns true when a
     /// texture arrived (the screen needs a new frame).
     pub fn pump(&mut self, gfx: &Gfx) -> bool {
         let mut changed = false;
         let batch: Vec<Decoded> = {
             let mut r = self.ready.borrow_mut();
-            let n = r.len().min(UPLOADS_PER_FRAME);
-            r.drain(..n).collect()
+            take_batch(&mut r)
         };
         for d in batch {
             self.inflight.remove(&d.key);
@@ -155,6 +159,7 @@ impl Images {
                                 size: (w, h),
                                 used: self.frame,
                                 born: crate::anim::time(),
+                                shown: false,
                             },
                         );
                         changed = true;
@@ -180,7 +185,10 @@ impl Images {
         }
         self.queue.retain(|r| self.wanted.contains(&r.key()));
         while self.inflight.len() < MAX_INFLIGHT {
-            let Some(req) = self.queue.pop() else { break };
+            if self.queue.is_empty() {
+                break;
+            }
+            let req = self.queue.remove(0);
             let key = req.key();
             self.inflight.insert(key.clone());
             let (client, address, token) = (
@@ -224,10 +232,74 @@ impl Images {
     }
 
     pub fn busy(&self) -> bool {
-        !self.inflight.is_empty() || !self.ready.borrow().is_empty()
+        !self.inflight.is_empty() || !self.queue.is_empty() || !self.ready.borrow().is_empty()
     }
 
     pub fn texture_count(&self) -> usize {
         self.tex.len()
+    }
+}
+
+/// Adds a request in the order the cards are drawn (top left first, the margin rows last); the
+/// focused card's goes to the front, also when it is queued already (`GL-105`).
+fn enqueue(queue: &mut Vec<Req>, req: &Req, urgent: bool) {
+    let at = queue.iter().position(|q| q == req);
+    match (at, urgent) {
+        (None, false) => queue.push(req.clone()),
+        (None, true) => queue.insert(0, req.clone()),
+        (Some(i), true) if i > 0 => {
+            let r = queue.remove(i);
+            queue.insert(0, r);
+        }
+        _ => {}
+    }
+}
+
+/// The pictures to upload this frame: at most `UPLOADS_PER_FRAME`, oldest first. The rest wait
+/// for the next frame, and `Images::busy` keeps frames coming until none is left (`GL-105`).
+fn take_batch<T>(ready: &mut Vec<T>) -> Vec<T> {
+    let n = ready.len().min(UPLOADS_PER_FRAME);
+    ready.drain(..n).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn req(id: &str) -> Req {
+        Req {
+            backdrop: false,
+            id: id.into(),
+            tag: "t".into(),
+            width: 200,
+        }
+    }
+
+    #[test]
+    fn requests_go_in_draw_order_and_the_focused_one_first() {
+        let mut q = Vec::new();
+        for id in ["a", "b", "c"] {
+            enqueue(&mut q, &req(id), false);
+        }
+        enqueue(&mut q, &req("b"), false);
+        assert_eq!(q.iter().map(|r| r.id.as_str()).collect::<String>(), "abc");
+        enqueue(&mut q, &req("c"), true);
+        enqueue(&mut q, &req("z"), true);
+        assert_eq!(q.iter().map(|r| r.id.as_str()).collect::<String>(), "zcab");
+    }
+
+    #[test]
+    fn uploads_are_capped_per_frame_and_all_get_their_turn() {
+        let mut ready: Vec<u32> = (0..8).collect();
+        let mut frames = 0;
+        let mut order = Vec::new();
+        while !ready.is_empty() {
+            let b = take_batch(&mut ready);
+            assert!(b.len() <= UPLOADS_PER_FRAME);
+            order.extend(b);
+            frames += 1;
+        }
+        assert_eq!(frames, 3);
+        assert_eq!(order, (0..8).collect::<Vec<_>>());
     }
 }
