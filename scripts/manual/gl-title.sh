@@ -17,7 +17,8 @@ shot "$OUT/gl-title-resume.png"
 check "accept on a Continue Watching card opens its page (GL-40)" "title button 0" "$(focus)"
 check "no request to play yet" 0 "$(grep -c 'PlaybackInfo' "$FAKE/log")"
 gkeys -k Down; check "down reaches Play from the start" "title button 1" "$(focus)"
-gkeys -k Down; check "down at the last button stays" "title button 1" "$(focus)"
+gkeys -k Down; check "down at the last button reaches the cast row (GL-101)" "title cast 0" "$(focus)"
+gkeys -k Up; check "up leaves it for the last button" "title button 1" "$(focus)"
 gkeys -k Up
 gkeys -k o; sleep 0.5
 check "options opens the list (GL-41)" "title menu 0" "$(focus)"

@@ -44,6 +44,8 @@ struct Run {
     glyphs: Vec<PGlyph>,
     width: f32,
     lines: usize,
+    /// How far the glyphs really reach, which the hinted advances can push past `width`.
+    extent: f32,
 }
 
 /// How a block treats the line breaks of its source (`GL-80`).
@@ -274,7 +276,33 @@ impl Text {
         }
     }
 
+    /// `run_at` with the wrap width lowered until the drawn glyphs fit `max_w`: hinted advances
+    /// are wider than the measure the line breaks use, and a line must not be cut mid-word by
+    /// its box (`GL-80`).
     fn run(
+        &mut self,
+        text: &str,
+        px: f32,
+        weight: u16,
+        max_w: Option<f32>,
+        lines: usize,
+        wrap: Wrap,
+    ) -> Run {
+        let mut eff = max_w;
+        let mut r = self.run_at(text, px, weight, eff, lines, wrap);
+        if let Some(w) = max_w {
+            for _ in 0..4 {
+                if r.extent <= w + 0.5 {
+                    break;
+                }
+                eff = Some(eff.unwrap_or(w) * w / r.extent - 1.0);
+                r = self.run_at(text, px, weight, eff, lines, wrap);
+            }
+        }
+        r
+    }
+
+    fn run_at(
         &mut self,
         text: &str,
         px: f32,
@@ -295,7 +323,7 @@ impl Text {
         buf.set_text(text, &attrs, Shaping::Advanced, None);
         buf.shape_until_scroll(&mut self.fs, false);
         let mut glyphs = Vec::new();
-        let (mut width, mut n) = (0.0f32, 0usize);
+        let (mut width, mut n, mut extent) = (0.0f32, 0usize, 0.0f32);
         for run in buf.layout_runs() {
             n += 1;
             width = width.max(run.line_w);
@@ -309,6 +337,7 @@ impl Text {
                 if g.x < lead {
                     continue;
                 }
+                extent = extent.max(g.x - lead + g.w);
                 let p = g.physical((-lead, run.line_y), 1.0);
                 glyphs.push(PGlyph {
                     key: p.cache_key,
@@ -321,6 +350,7 @@ impl Text {
             glyphs,
             width,
             lines: n,
+            extent,
         }
     }
 
@@ -572,5 +602,37 @@ mod tests {
     fn plain_shape_with_lines_is_a_block() {
         let s = Text::new(256).shape(CHAPTERS, 20.0, 400, Some(500.0), 3);
         inside(&s, 3);
+    }
+}
+
+#[cfg(test)]
+mod wrap_inside {
+    use super::*;
+
+    #[test]
+    fn wrapped_lines_are_drawn_inside_the_box_whatever_the_hinting() {
+        let para = "A long paragraph of the biography of Cast Member 29. She is known for many roles, and this is a few sentences of her life so the page has text to show. ".repeat(3);
+        for w in [952.0f32, 700.0, 500.0, 333.0, 211.0] {
+            for lines in [1usize, 2, 6, 100] {
+                let mut t = Text::new(256);
+                let r = t.run(&para, 20.0, 400, Some(w), lines, Wrap::WordOrGlyph);
+                assert!(r.extent <= w + 0.5, "w {w} lines {lines}: {}", r.extent);
+                assert!(r.glyphs.iter().all(|g| (g.x as f32) < w), "w {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_limit_that_is_not_reached_changes_nothing() {
+        let para = "A long paragraph of the biography of Cast Member 29. She is known for many roles, and this is a few sentences of her life so the page has text to show. ".repeat(3);
+        let mut t = Text::new(256);
+        let free = t.run(&para, 20.0, 400, Some(952.0), 100, Wrap::WordOrGlyph);
+        let lim = t.run(&para, 20.0, 400, Some(952.0), 6, Wrap::WordOrGlyph);
+        assert_eq!(free.lines, lim.lines);
+        let pos = |r: &Run| r.glyphs.iter().map(|g| (g.x, g.y)).collect::<Vec<_>>();
+        let maxx = |r: &Run| r.glyphs.iter().map(|g| g.x).max().unwrap();
+        assert!(maxx(&free) < 952);
+        assert!(maxx(&lim) < 952, "limited {}", maxx(&lim));
+        assert_eq!(pos(&free), pos(&lim));
     }
 }

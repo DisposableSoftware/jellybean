@@ -457,6 +457,58 @@ impl Client {
         parse_items(&v).into_iter().next().ok_or(Error::Status(404))
     }
 
+    /// `GET /Items/{id}?userId=` (`GL-100`, `GL-102`): one item with its `People`, or a person.
+    pub async fn item_detail(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<(Item, Vec<Person>), Error> {
+        let path = format!("/Items/{}?userId={}", escape(id), escape(user_id));
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        let item = parse_items(&json!([v]))
+            .into_iter()
+            .next()
+            .ok_or(Error::Status(404))?;
+        Ok((item, parse_people(&v)))
+    }
+
+    /// `GET /Items/{personId}?userId=` (`GL-102`): a person's page.
+    pub async fn person(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        id: &str,
+    ) -> Result<PersonInfo, Error> {
+        let path = format!("/Items/{}?userId={}", escape(id), escape(user_id));
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        parse_person(&v).ok_or(Error::Status(404))
+    }
+
+    /// `GET /Items?personIds=` (`GL-102`): one page of the titles a person is in, newest
+    /// first, and how many there are.
+    pub async fn person_titles(
+        &self,
+        address: &str,
+        token: &str,
+        user_id: &str,
+        person_id: &str,
+        start: u64,
+    ) -> Result<(Vec<Item>, u64), Error> {
+        let path = person_titles_path(user_id, person_id, start);
+        let v = self
+            .request("GET", address, &path, Some(token), None)
+            .await?;
+        let total = v["TotalRecordCount"].as_u64().unwrap_or(0);
+        Ok((parse_items(&v), total))
+    }
+
     /// `GET /Items/{id}/Images/Primary` (`BRW-3`, `PERF-2`).
     pub async fn poster(
         &self,
@@ -737,6 +789,133 @@ pub fn parse_items(v: &Value) -> Vec<Item> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// One entry of an item's `People` (`GL-100`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Person {
+    pub id: String,
+    pub name: String,
+    /// The character an actor plays, empty otherwise.
+    pub role: String,
+    /// Jellyfin's `PersonKind`: `Actor`, `Director`, `Writer`, `GuestStar`, `Producer` and so on.
+    pub kind: String,
+    pub image_tag: Option<String>,
+}
+
+impl Person {
+    /// The line under the name: the character, else the kind (`GL-100`).
+    pub fn caption(&self) -> String {
+        if !self.role.trim().is_empty() {
+            self.role.trim().to_owned()
+        } else {
+            self.kind.clone()
+        }
+    }
+}
+
+/// The most people the cast row shows (`GL-100`).
+pub const CAST_LIMIT: usize = 100;
+
+/// `People` of an item as the server writes it, in the server's order.
+pub fn parse_people(v: &Value) -> Vec<Person> {
+    v["People"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    Some(Person {
+                        id: p["Id"].as_str()?.to_owned(),
+                        name: p["Name"].as_str()?.to_owned(),
+                        role: p["Role"].as_str().unwrap_or_default().to_owned(),
+                        kind: p["Type"].as_str().unwrap_or_default().to_owned(),
+                        image_tag: p["PrimaryImageTag"]
+                            .as_str()
+                            .filter(|t| !t.is_empty())
+                            .map(str::to_owned),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The cast row's order (`GL-100`): directors, writers, actors and guest stars in the
+/// server's order, then the rest; a person once; at most `CAST_LIMIT`.
+pub fn order_cast(people: Vec<Person>) -> Vec<Person> {
+    let group = |p: &Person| match p.kind.as_str() {
+        "Director" => 0,
+        "Writer" => 1,
+        "Actor" | "GuestStar" => 2,
+        _ => 3,
+    };
+    let mut idx: Vec<usize> = (0..people.len()).collect();
+    idx.sort_by_key(|&i| group(&people[i]));
+    let mut seen = std::collections::HashSet::new();
+    idx.into_iter()
+        .filter(|&i| seen.insert(people[i].id.clone()))
+        .take(CAST_LIMIT)
+        .map(|i| people[i].clone())
+        .collect()
+}
+
+/// A person's own item (`GL-102`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PersonInfo {
+    pub id: String,
+    pub name: String,
+    pub overview: String,
+    pub born: Option<i64>,
+    pub died: Option<i64>,
+    pub place: String,
+    pub image_tag: Option<String>,
+}
+
+impl PersonInfo {
+    /// `Born 1937 in Tyne and Wear, England`, `Born 1937 · Died 2016`; empty with no dates.
+    pub fn life_line(&self) -> String {
+        let mut parts = Vec::new();
+        match (self.born, self.place.is_empty()) {
+            (Some(y), false) => parts.push(format!("Born {y} in {}", self.place)),
+            (Some(y), true) => parts.push(format!("Born {y}")),
+            (None, false) => parts.push(format!("Born in {}", self.place)),
+            (None, true) => {}
+        }
+        if let Some(y) = self.died {
+            parts.push(format!("Died {y}"));
+        }
+        parts.join("  ·  ")
+    }
+}
+
+fn year_of(v: &Value) -> Option<i64> {
+    v.as_str()?.get(..4)?.parse().ok().filter(|y| *y > 0)
+}
+
+pub fn parse_person(v: &Value) -> Option<PersonInfo> {
+    Some(PersonInfo {
+        id: v["Id"].as_str()?.to_owned(),
+        name: v["Name"].as_str()?.to_owned(),
+        overview: v["Overview"].as_str().unwrap_or_default().to_owned(),
+        born: year_of(&v["PremiereDate"]),
+        died: year_of(&v["EndDate"]),
+        place: v["ProductionLocations"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned(),
+        image_tag: v["ImageTags"]["Primary"].as_str().map(str::to_owned),
+    })
+}
+
+/// The request for one page of a person's titles (`GL-102`).
+pub fn person_titles_path(user_id: &str, person_id: &str, start: u64) -> String {
+    format!(
+        "/Items?userId={}&personIds={}&recursive=true&includeItemTypes=Movie,Series&sortBy=PremiereDate,SortName&sortOrder=Descending&startIndex={start}&limit={LIBRARY_PAGE}&fields=Overview",
+        escape(user_id),
+        escape(person_id),
+    )
 }
 
 fn classify(e: &glib::Error) -> Error {
