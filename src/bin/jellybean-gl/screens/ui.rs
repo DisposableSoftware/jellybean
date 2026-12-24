@@ -40,7 +40,14 @@ pub fn status(g: &mut Gfx, t: &mut Text, s: f32, w: f32, h: f32, text: &str) {
         return;
     }
     let sh = t.shape(text, BODY * s, 400, Some(LIST_W * s), 1);
-    t.draw(g, &sh, left(w) * s, (h - STATUS_H + 10.0) * s, SUBTEXT0);
+    let fade = crate::anim::appear(crate::anim::hash(text));
+    t.draw(
+        g,
+        &sh,
+        left(w) * s,
+        (h - STATUS_H + 10.0) * s,
+        alpha(SUBTEXT0, fade),
+    );
 }
 
 /// Scrolls `top` as little as it takes to show `y..y+hh` with room round it.

@@ -273,6 +273,7 @@ pub fn rows(l: &Live, acct: &Account) -> Vec<Row> {
             "fullscreen",
             fullscreen_options(l.fullscreen),
         ),
+        Row::Head("Appearance"),
         pick(
             "Animations",
             "appearance",

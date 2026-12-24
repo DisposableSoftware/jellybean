@@ -41,6 +41,8 @@ check "fullscreen written (SET-5)" 1 "$(grep -c '^fullscreen = true$' "$CONF")"
 gkeys -k Return -k Return; sleep 0.5
 check "fullscreen back to auto (SET-5)" 1 "$(grep -c '^fullscreen = auto$' "$CONF")"
 gkeys -k Down -k Return; sleep 0.5
+check "animations written, live (GL-80, CONF-14)" 1 "$(grep -c '^animations = off$' "$CONF")"
+gkeys -k Down -k Return; sleep 0.5
 check "check for updates written (SET-5)" 1 "$(grep -c '^check = false$' "$CONF")"
 shot "$OUT/gls-3-updates.png"
 gkeys -k Down -k Down -k Down -k Down; sleep 0.5
