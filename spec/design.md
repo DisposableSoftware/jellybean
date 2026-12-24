@@ -30,11 +30,24 @@ Secondary text is `subtext0`, not smaller.
 
 ## Focus
 
-Instant, never animated in position. The focused card gets a solid `mauve` outline (4 px, 2 px gap), a soft `mauve` glow and a scale of 1.04. The scale eases over at most 120 ms; the outline and glow appear on the first frame. Room for all three is left inside the scrolled container, so nothing is clipped. The outline and glow are drawn on a layer above the whole screen, following the focused card, so no neighbour and no picture can cover them (`LOOK-25`). The primary button is `mauve` filled with `base` text; focused, it takes the outline and the glow like a card.
+The focused card gets a solid `mauve` outline (4 px, 2 px gap), a soft `mauve` glow and a scale of 1.04. The scale eases over 120 ms. The focus itself moves at once, but the outline and glow slide from the old card to the new one in 120 ms (`GL-82`); at rest they sit exactly on the card, whole. With animations off (`GL-80`) the outline and glow appear on the first frame, as before. Room for all three is left inside the scrolled container, so nothing is clipped. The outline and glow are drawn on a layer above the whole screen, following the focused card, so no neighbour and no picture can cover them (`LOOK-25`). The primary button is `mauve` filled with `base` text; focused, it takes the outline and the glow like a card.
 
 ## Motion
 
-Only these, each at most 150 ms, none delaying input: card scale on focus (120 ms), a new screen fading in (120 ms), the player overlay fading in and out (150 ms), backdrop swap fading in once the image is decoded (150 ms), skeleton shimmer is not used (static `surface0` blocks at 55 % opacity). Focus moves, scrolling and key handling never wait for any of it.
+Motion says where things went; it never makes the user wait. Focus moves, key handling and the target of every scroll are instant and exact: only what is drawn catches up. Every animation is driven by the clock, not by the frame count, so it takes the same time at 60 and at 120 Hz and under dropped frames. A new key press retargets a running animation from where it is, with its speed, so held keys and the stick feel continuous and nothing overshoots. The app draws only while something moves.
+
+| What | Motion | Time |
+|------|--------|------|
+| Scrolling: grids, home, rows, lists, settings, help | critically damped spring to the whole-row target (`BRW-17`), no overshoot | settles in about 200 ms |
+| Focus outline and glow | slide from the old card's place to the new one, ease out | 120 ms |
+| Card scale on focus | 1.00 to 1.04, ease out | 120 ms |
+| A new screen, page, list or card | fade in | 150 ms |
+| Hero backdrop | crossfade to the new picture | 150 ms |
+| A poster that has just arrived | fades in over the placeholder | 150 ms |
+| Error panel, toasts, status lines | fade in | 150 ms |
+| Player overlay | fades in and out | 150 ms |
+
+`[appearance] animations = off`, or `Animations` in settings, turns all of it off: scrolls and the ring jump, the rest appears at once, as in 0.9. Skeleton shimmer is not used (static `surface0` blocks at 55 % opacity).
 
 ## Screens
 
