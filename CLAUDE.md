@@ -45,8 +45,10 @@ Keep this table current: one line per module, with the spec IDs it implements.
 ```
 src/lib.rs         the non-UI code both binaries share (accounts, bindings, config, homecache, imagecache, jellyfin, mpv, perf)
 src/main.rs        GtkApplication, app actions, prgname                      WIN-2, WIN-3
-src/bindings.rs   the key table (BINDINGS), shared; keys.rs re-exports it     KEY-1
+src/bindings.rs   the key table (BINDINGS), the help groups and key labels, shared; keys.rs re-exports it     KEY-1 WIN-5
 src/bin/jellybean-gl/  the renderer experiment (cargo feature gl): SDL3 window, own renderer, text, input, focus, home, library and episode grids, quit card, error panel, player with reports, HUD   GL-1 to GL-20
+src/bin/jellybean-gl/screens/  settings, keyboard shortcuts, server list, cards and the error panel buttons of the GL app (screens/ui.rs has the shared rows)   GL-40 to GL-43
+scripts/manual/gl-settings.sh  menu, settings written to config.ini, help, options, server list, error panel, read-only config   GL-40 to GL-43
 docs/release-0.8.0.md  the release notes of 0.8.0 (the GL build ships): what works, what is missing, how to go back, what to report   GL-20 to GL-23
 scripts/manual/gl-*.sh  jellybean-gl checks (gl-lib.sh helpers; smoke, browse, series, errors, input, focus-ring, player, perf; appimage-gl.sh runs the image with /nix hidden)   GL
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31
