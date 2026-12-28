@@ -6,6 +6,7 @@ mod app;
 mod episode_list;
 mod episodes;
 mod gfx;
+mod health;
 mod hud;
 mod images;
 mod input;
@@ -155,8 +156,16 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
     let mut frame_no = 0u64;
     let mut last_sample = Instant::now();
     let mut key_at: Option<Instant> = None;
+    let watchdog = health::Watchdog::start(wl_display, force_exit_log);
+    let mut swap_errors = health::SwapErrors::default();
+    let mut last_summary = Instant::now();
 
     'main: loop {
+        watchdog.beat();
+        if watchdog.lost() {
+            perf::mark("display_lost", "");
+            break;
+        }
         let timeout: u64 = if app.dirty || app.animating() || bench.active() {
             0
         } else if virtual_pad.is_some() {
@@ -320,7 +329,15 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
         }
         let cpu = t0.elapsed();
         let key_submit = key_at.take().map(|k| k.elapsed());
-        window.gl_swap_window();
+        let swapped = unsafe { sdl3::sys::video::SDL_GL_SwapWindow(window.raw()) };
+        if swap_errors.record(swapped, Instant::now()) {
+            eprintln!(
+                "jellybean-gl: swapping buffers keeps failing: {}",
+                sdl3::get_error()
+            );
+            perf::mark("display_lost", "swap");
+            break;
+        }
         let now = Instant::now();
         let interval = now - last_swap;
         last_swap = now;
@@ -359,6 +376,12 @@ fn run(fullscreen: bool, lw: u32, lh: u32) -> Result<(), String> {
                 ),
             );
         }
+        if last_summary.elapsed() > Duration::from_secs(5) {
+            last_summary = Instant::now();
+            if let Some(l) = perf_line(&app, (app.width, app.height)) {
+                watchdog.set_summary(l);
+            }
+        }
         if bench.done() {
             perf::mark("rss", &rss_kb().to_string());
             if bench.exit {
@@ -394,22 +417,52 @@ fn fullscreen_wanted(
 
 /// Appends the session's numbers to `$XDG_STATE_HOME/jellybean/gl-perf.log` (`GL-19`).
 fn write_perf_log(app: &App, size: (i32, i32)) {
-    use std::io::Write;
-    if app.hud.frames() == 0 {
-        return;
+    if let Some(line) = perf_line(app, size) {
+        append_perf_line(&line);
     }
-    let dir = accounts::dir();
-    let _ = std::fs::create_dir_all(&dir);
+}
+
+fn perf_line(app: &App, size: (i32, i32)) -> Option<String> {
+    if app.hud.frames() == 0 {
+        return None;
+    }
     let when = gtk::glib::DateTime::now_local()
         .ok()
         .and_then(|d| d.format_iso8601().ok())
         .map_or_else(String::new, |s| s.to_string());
+    Some(app.hud.summary(size, app.scale(), &when))
+}
+
+fn append_perf_line(line: &str) {
+    use std::io::Write;
+    let dir = accounts::dir();
+    let _ = std::fs::create_dir_all(&dir);
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(dir.join("gl-perf.log"))
     {
-        let _ = writeln!(f, "{}", app.hud.summary(size, app.scale(), &when));
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+/// What the watchdog does when the loop is stuck on a dead display: the last summary goes to
+/// `gl-perf.log` and a mark to the perf log, as a normal exit would have written them.
+fn force_exit_log(summary: Option<String>) {
+    use std::io::Write;
+    if let Some(l) = summary {
+        append_perf_line(&l);
+    }
+    if let Some(p) = std::env::var_os("JELLYBEAN_PERF")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+    {
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let _ = writeln!(f, "{epoch} display_lost watchdog");
     }
 }
 

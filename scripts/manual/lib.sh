@@ -71,6 +71,8 @@ launch() {
   [ -x "$BIN" ] || { echo "run nix build first" >&2; exit 2; }
   if [ -n "$cfg" ]; then XDG_CONFIG_HOME=$cfg "$BIN" "$@" >"${LOG:-/dev/null}" 2>&1 &
   else "$BIN" "$@" >"${LOG:-/dev/null}" 2>&1 & fi
+  APP_PID=$!
+  [ -n "${XDG_RUNTIME_DIR:-}" ] && echo "$APP_PID" >>"$XDG_RUNTIME_DIR/app.pids"
   for _ in $(seq 25); do [ "$(win_count)" -gt 0 ] && break; sleep 0.2; done
   sleep 0.4
   PID=$(wins | jq -r '.[0].pid')
@@ -95,7 +97,11 @@ keys() {
 
 shot() { grim -g "$(active '"\(.at[0]),\(.at[1]) \(.size[0])x\(.size[1])"')" "$1"; }
 
-cleanup() { [ -n "${PID:-}" ] && kill "$PID" 2>/dev/null; true; }
+cleanup() {
+  [ -n "${PID:-}" ] && kill "$PID" 2>/dev/null
+  [ -n "${APP_PID:-}" ] && kill "$APP_PID" 2>/dev/null
+  true
+}
 
 FAILS=0
 check() { # check DESCRIPTION EXPECTED ACTUAL

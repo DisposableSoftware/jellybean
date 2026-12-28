@@ -67,6 +67,8 @@ src/bin/jellybean-gl/screens/settings.rs help.rs servers.rs ui.rs  settings, key
 scripts/manual/gl-settings.sh  menu, settings written to config.ini, help, options, server list, error panel, read-only config   GL-60 to GL-63
 scripts/manual/gl-integrate.sh  sign out and in, Switch server, ? and menu in a field, search to title, settings to the next title, fullscreen, the update row   GL-70 to GL-74
 docs/release-0.8.0.md  the release notes of 0.8.0 (the GL build ships): what works, what is missing, how to go back, what to report   GL-20 to GL-23
+src/bin/jellybean-gl/health.rs  swap failure counter and the display-loss watchdog   GL-111
+scripts/manual/gl-orphan.sh  idle and hidden CPU, exit when sway is killed (also while playing)   GL-111
 scripts/manual/gl-*.sh  jellybean-gl checks (gl-lib.sh helpers; smoke, browse, series, errors, input, focus-ring, player, perf; appimage-gl.sh runs the image with /nix hidden)   GL
 src/cli.rs         --help and --version, before GTK starts                   INT-30, INT-31
 src/config.rs      config.ini + keybindings.ini, first-run files, OnceLock   CONF KEY-2

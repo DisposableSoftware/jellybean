@@ -58,7 +58,11 @@ CONF
 XDG_RUNTIME_DIR=$R WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 \
   sway -c "$R/sway.conf" >"$R/sway.log" 2>&1 &
 SWAY=$!
-trap 'kill $SWAY 2>/dev/null; wait $SWAY 2>/dev/null' EXIT
+export SWAY
+# Apps the checks launched (lib.sh `launch` records their PIDs) die with the session even
+# when sway went first; only recorded PIDs are signalled.
+stop_apps() { [ -f "$R/app.pids" ] && while read -r p; do kill "$p" 2>/dev/null; done <"$R/app.pids"; true; }
+trap 'stop_apps; kill $SWAY 2>/dev/null; wait $SWAY 2>/dev/null' EXIT
 for _ in $(seq 50); do ls "$R"/sway-ipc.*.sock >/dev/null 2>&1 && break; sleep 0.1; done
 export XDG_RUNTIME_DIR=$R HEADLESS=1
 export WAYLAND_DISPLAY=$(cd "$R" && ls wayland-* | grep -v lock | head -1)
